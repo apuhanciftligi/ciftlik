@@ -39,6 +39,10 @@ export async function POST(request: Request) {
   // panel had already moved past.
   revalidatePath("/hesap");
   revalidatePath("/siparis-sorgula");
+  // Admin views: the payment status changed, and a paid cargo order may have
+  // just been confirmed into the /kargo prep queue.
+  revalidatePath("/orders");
+  revalidatePath("/kargo");
 
   return new Response("OK");
 }

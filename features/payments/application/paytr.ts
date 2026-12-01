@@ -17,6 +17,7 @@ import {
   type BasketLine,
 } from "@/features/payments/domain/paytr";
 import { scheduleInvoiceProcessing } from "@/features/invoicing/application/process-invoices";
+import { confirmPaidCargoOrder } from "@/features/orders/application/confirm-paid-cargo-order";
 import { requestPaytrToken } from "@/features/payments/infrastructure/paytr-client";
 import { recordCardPayment } from "@/features/payments/infrastructure/payment.repository";
 import { reportPurchaseToMeta } from "@/features/storefront/application/report-meta-purchase";
@@ -26,6 +27,8 @@ import { ExternalApiError } from "@/shared/errors/app-error";
 import { env } from "@/shared/env";
 import { logger } from "@/shared/logger";
 import { err, ok, type Result } from "@/shared/result";
+import { getSupabaseAdminClient } from "@/shared/supabase/admin";
+import { runWithSupabaseClient } from "@/shared/supabase/request-client";
 
 interface PaytrCreds {
   merchantId: string;
@@ -260,6 +263,16 @@ export async function handlePaytrCallback(payload: {
     },
     "paytr_payment_result",
   );
+
+  // A fully paid cargo order goes straight to the /kargo prep queue (which
+  // only shows confirmed orders) — no admin confirmation step. Run on retries
+  // too: it's idempotent, and a retry heals a confirm that failed the first
+  // time. A failure here is logged and still acknowledged: the money is
+  // booked, and the admin can confirm the order by hand.
+  const confirmOutcome = await runWithSupabaseClient(getSupabaseAdminClient(), () =>
+    confirmPaidCargoOrder(orderId),
+  );
+  logger.info({ orderId, outcome: confirmOutcome }, "paytr_paid_cargo_confirm");
 
   // Only on the FIRST booking: a retried notification must not re-send the
   // receipt. The card path can't send this inline — placeOrder redirects to

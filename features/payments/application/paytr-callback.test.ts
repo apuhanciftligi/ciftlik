@@ -52,6 +52,12 @@ vi.mock("@/features/storefront/application/report-meta-purchase", () => ({
   reportPurchaseToMeta: (...a: unknown[]) => reportPurchaseToMeta(...a),
 }));
 
+const confirmPaidCargoOrder = vi.fn();
+vi.mock("@/features/orders/application/confirm-paid-cargo-order", () => ({
+  confirmPaidCargoOrder: (...a: unknown[]) => confirmPaidCargoOrder(...a),
+}));
+vi.mock("@/shared/supabase/admin", () => ({ getSupabaseAdminClient: () => ({}) }));
+
 vi.mock("@/features/payments/infrastructure/paytr-client", () => ({
   requestPaytrToken: vi.fn(),
 }));
@@ -90,6 +96,7 @@ beforeEach(() => {
   });
   sendOrderConfirmationEmail.mockResolvedValue("sent");
   reportPurchaseToMeta.mockResolvedValue("sent");
+  confirmPaidCargoOrder.mockResolvedValue("confirmed");
 });
 
 describe("handlePaytrCallback — verification", () => {
@@ -210,6 +217,37 @@ describe("handlePaytrCallback — successful payment", () => {
 
     expect(result).toEqual({ ok: false, reason: "db_error" });
     expect(sendOrderConfirmationEmail).not.toHaveBeenCalled();
+  });
+});
+
+describe("handlePaytrCallback — paid cargo order confirmation", () => {
+  it("confirms the order into the cargo queue after booking", async () => {
+    await handlePaytrCallback(signedPayload());
+    expect(confirmPaidCargoOrder).toHaveBeenCalledWith(ORDER_ID);
+  });
+
+  // A retry must heal a confirm that failed on the first notification.
+  it("tries again on a retried notification", async () => {
+    recordCardPayment.mockResolvedValue({ ok: true, value: { kind: "already_recorded" } });
+    await handlePaytrCallback(signedPayload());
+    expect(confirmPaidCargoOrder).toHaveBeenCalledWith(ORDER_ID);
+  });
+
+  it("still acknowledges when the confirm fails — the money is booked", async () => {
+    confirmPaidCargoOrder.mockResolvedValue("failed");
+    await expect(handlePaytrCallback(signedPayload())).resolves.toEqual({ ok: true });
+  });
+
+  it("never confirms on a mismatch, a failed payment or a DB error", async () => {
+    recordCardPayment.mockResolvedValue({
+      ok: true,
+      value: { kind: "amount_mismatch", orderTotalMinor: 24500 },
+    });
+    await handlePaytrCallback(signedPayload());
+    recordCardPayment.mockResolvedValue({ ok: false, error: { code: "EXTERNAL_API_ERROR" } });
+    await handlePaytrCallback(signedPayload());
+    await handlePaytrCallback(signedPayload({ status: "failed" }));
+    expect(confirmPaidCargoOrder).not.toHaveBeenCalled();
   });
 });
 
