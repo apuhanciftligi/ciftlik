@@ -11,7 +11,7 @@ vi.mock("@/shared/logger", () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }));
 
-const { queryArasShipments, parseArasQueryResult } = await import(
+const { queryArasShipments, parseArasQueryResult, jsonSkeleton } = await import(
   "@/features/cargo/infrastructure/aras-query-client"
 );
 
@@ -153,5 +153,20 @@ describe("parseArasQueryResult", () => {
     const result = parseArasQueryResult("Kullanıcı adı veya şifre hatalı");
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.error.message).toContain("şifre hatalı");
+  });
+});
+
+describe("jsonSkeleton", () => {
+  it("keeps field names and value types, drops every value", () => {
+    const skeleton = jsonSkeleton({
+      QueryResult: { Cargo: [{ ALICI: "Ayşe Yılmaz", ADET: 2, IADE: null }, { ALICI: "x" }], Empty: [] },
+    });
+    expect(skeleton).toEqual({
+      QueryResult: {
+        Cargo: ["array(2)", { ALICI: "string(11)", ADET: "number", IADE: "null" }],
+        Empty: "array(0)",
+      },
+    });
+    expect(JSON.stringify(skeleton)).not.toContain("Ayşe");
   });
 });

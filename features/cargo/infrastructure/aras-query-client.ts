@@ -83,6 +83,26 @@ export function findArasRows(value: unknown, depth = 0): unknown[] {
   return Object.values(value).flatMap((v) => findArasRows(v, depth + 1));
 }
 
+/**
+ * The reply's structure with every value replaced by its type: field names
+ * only, never data (rows carry names), so it is safe to log. Arrays show
+ * their length and first element. Exported for tests.
+ */
+export function jsonSkeleton(value: unknown, depth = 0): unknown {
+  if (value === null) return "null";
+  if (typeof value === "string") return `string(${value.length})`;
+  if (typeof value !== "object") return typeof value;
+  if (depth >= 5) return "…";
+  if (Array.isArray(value)) {
+    return value.length === 0 ? "array(0)" : [`array(${value.length})`, jsonSkeleton(value[0], depth + 1)];
+  }
+  return Object.fromEntries(
+    Object.entries(value)
+      .slice(0, 60)
+      .map(([k, v]) => [k, jsonSkeleton(v, depth + 1)]),
+  );
+}
+
 /** Parse GetQueryJSONResult's text into rows. Exported for tests. */
 export function parseArasQueryResult(
   json: string,
@@ -125,16 +145,8 @@ export function parseArasQueryResult(
   if (invalid > 0) logger.warn({ invalid, total: candidates.length }, "aras_query_rows_invalid");
   if (candidates.length === 0) {
     // Either nothing is registered yet or the reply has a shape we don't
-    // know. The top-level keys (field names, no data) tell which.
-    logger.info(
-      {
-        shape:
-          parsed !== null && typeof parsed === "object"
-            ? Object.keys(parsed).slice(0, 10)
-            : typeof parsed,
-      },
-      "aras_query_no_rows",
-    );
+    // know. The skeleton (field names and value types, no data) tells which.
+    logger.info({ skeleton: JSON.stringify(jsonSkeleton(parsed)).slice(0, 2000) }, "aras_query_no_rows");
   }
   return ok(rows);
 }
