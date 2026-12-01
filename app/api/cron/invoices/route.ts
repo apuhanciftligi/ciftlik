@@ -4,22 +4,12 @@
  * behind, and cancels invoices of cancelled orders. Vercel sends "Authorization: Bearer $CRON_SECRET"; without the
  * secret configured every call is refused.
  */
-import { timingSafeEqual } from "node:crypto";
-
 import { processDueInvoices } from "@/features/invoicing/application/process-invoices";
-import { env } from "@/shared/env";
+import { isAuthorizedCron } from "@/shared/cron-auth";
 import { logger } from "@/shared/logger";
 
-function authorized(header: string | null): boolean {
-  const secret = env.CRON_SECRET;
-  if (!secret || !header) return false;
-  const expected = Buffer.from(`Bearer ${secret}`);
-  const given = Buffer.from(header);
-  return expected.length === given.length && timingSafeEqual(expected, given);
-}
-
 export async function GET(request: Request) {
-  if (!authorized(request.headers.get("authorization"))) {
+  if (!isAuthorizedCron(request.headers.get("authorization"))) {
     return new Response("Unauthorized", { status: 401 });
   }
   // A few batches per run; each is at most 10 invoices.

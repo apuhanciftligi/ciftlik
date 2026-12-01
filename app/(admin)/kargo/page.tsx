@@ -10,9 +10,11 @@
  * ships it disappears from it with no trail. This section is that trail.
  */
 import { getCargoOrders } from "@/features/cargo/application/get-cargo-orders";
+import { isArasSyncEnabled } from "@/features/cargo/application/sync-aras-status";
 import { CargoManifestPanel } from "@/features/cargo/ui/cargo-manifest-panel";
 import { CargoOrderTable } from "@/features/cargo/ui/cargo-order-table";
 import { CargoShippedOrderTable } from "@/features/cargo/ui/cargo-shipped-order-table";
+import { SyncArasStatusButton } from "@/features/cargo/ui/sync-aras-status-button";
 import { listOrders } from "@/features/orders/application/list-orders";
 
 const SHIPPED_PAGE_SIZE = 25;
@@ -49,11 +51,15 @@ export default async function KargoPage({
 
   return (
     <div className="space-y-5">
-      <div>
-        <h2 className="text-2xl font-semibold tracking-tight">Kargo</h2>
-        <p className="text-sm text-muted-foreground">
-          Malatya dışı, kargoyla gönderilecek onaylı siparişler ve hazırlanacak ürün toplamları.
-        </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-semibold tracking-tight">Kargo</h2>
+          <p className="text-sm text-muted-foreground">
+            Malatya dışı, kargoyla gönderilecek onaylı siparişler ve hazırlanacak ürün toplamları.
+          </p>
+        </div>
+        {/* Aras durumları her gün kendiliğinden de güncellenir (cron). */}
+        {isArasSyncEnabled() ? <SyncArasStatusButton /> : null}
       </div>
 
       <CargoManifestPanel manifest={manifest} />

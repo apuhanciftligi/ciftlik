@@ -52,7 +52,8 @@ export function isTerminal(status: OrderStatus): boolean {
 export interface TransitionOptions {
   /** Required for cancellations, optional for everything else. */
   reason?: string | null;
-  actor: { id: string };
+  /** Null for system writers (the Aras status sync). */
+  actor: { id: string | null };
 }
 
 /**

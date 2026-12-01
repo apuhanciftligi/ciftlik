@@ -150,3 +150,94 @@ export async function clearArasShipment(orderId: string): Promise<Result<void, E
   }
   return ok(undefined);
 }
+
+// ---- status sync ------------------------------------------------------------
+
+const syncCandidateSchema = z.object({
+  id: z.string().uuid(),
+  status: z.enum(["confirmed", "shipped"]),
+  aras_integration_code: z.string().regex(/^[0-9]{2,32}$/),
+  cargo_tracking_number: z.string().nullable(),
+  cargo_tracking_url: z.string().nullable(),
+});
+
+export interface ArasSyncCandidate {
+  readonly id: string;
+  readonly status: "confirmed" | "shipped";
+  readonly integrationCode: string;
+  readonly trackingNumber: string | null;
+  readonly trackingUrl: string | null;
+}
+
+/**
+ * One page (keyset on id) of orders sent to Aras and not yet delivered or
+ * cancelled, sent within the last `sentWithinDays` days — older ones are
+ * left to staff. Served by orders_aras_sync_candidates_idx.
+ */
+export async function listArasSyncCandidates(input: {
+  afterId: string | null;
+  limit: number;
+  sentWithinDays: number;
+}): Promise<Result<ArasSyncCandidate[], ExternalApiError>> {
+  const supabase = await createSupabaseServerClient();
+  const since = new Date(Date.now() - input.sentWithinDays * 86_400_000).toISOString();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let query = (supabase as any)
+    .from("orders")
+    .select("id, status, aras_integration_code, cargo_tracking_number, cargo_tracking_url")
+    .not("aras_integration_code", "is", null)
+    .in("status", ["confirmed", "shipped"])
+    .gte("aras_sent_at", since)
+    .order("id", { ascending: true })
+    .limit(input.limit);
+  if (input.afterId) query = query.gt("id", input.afterId);
+
+  const { data, error } = await query;
+  if (error) {
+    logger.error({ code: error.code }, "aras_sync_candidates_failed");
+    return err(new ExternalApiError({ message: "Kargo siparişleri okunamadı.", cause: error }));
+  }
+  const rows = z.array(syncCandidateSchema).safeParse(data);
+  if (!rows.success) {
+    logger.error({}, "aras_sync_candidates_invalid");
+    return err(new ExternalApiError({ message: "Kargo siparişleri okunamadı." }));
+  }
+  return ok(
+    rows.data.map((r) => ({
+      id: r.id,
+      status: r.status,
+      integrationCode: r.aras_integration_code,
+      trackingNumber: r.cargo_tracking_number,
+      trackingUrl: r.cargo_tracking_url,
+    })),
+  );
+}
+
+/**
+ * Fill the customer-facing tracking number / link Aras gave us — only where
+ * still empty, so a value staff typed in is never overwritten.
+ */
+export async function fillArasTrackingInfo(input: {
+  orderId: string;
+  trackingNumber: string | null;
+  trackingUrl: string | null;
+}): Promise<Result<void, ExternalApiError>> {
+  const supabase = await createSupabaseServerClient();
+  const fills: Array<["cargo_tracking_number" | "cargo_tracking_url", string]> = [];
+  if (input.trackingNumber) fills.push(["cargo_tracking_number", input.trackingNumber]);
+  if (input.trackingUrl) fills.push(["cargo_tracking_url", input.trackingUrl]);
+
+  for (const [column, value] of fills) {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const { error } = await (supabase as any)
+      .from("orders")
+      .update({ [column]: value })
+      .eq("id", input.orderId)
+      .is(column, null);
+    if (error) {
+      logger.error({ orderId: input.orderId, column, code: error.code }, "aras_tracking_fill_failed");
+      return err(new ExternalApiError({ message: error.message, cause: error }));
+    }
+  }
+  return ok(undefined);
+}
