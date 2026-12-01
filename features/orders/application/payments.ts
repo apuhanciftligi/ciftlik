@@ -9,6 +9,7 @@ import { revalidatePath } from "next/cache";
 
 import { getCurrentUser } from "@/features/auth/application/get-session";
 import { scheduleInvoiceProcessing } from "@/features/invoicing/application/process-invoices";
+import { confirmPaidCargoOrder } from "@/features/orders/application/confirm-paid-cargo-order";
 import { getOrderById } from "@/features/orders/application/get-order";
 import { addPaymentSchema } from "@/features/orders/domain/payment";
 import {
@@ -31,6 +32,13 @@ export async function getOrderPaymentsAction(
 export type PaymentActionState =
   | { status: "success" }
   | { status: "error"; message: string };
+
+/** A payment can also confirm a cargo order into the /kargo queue. */
+function revalidateAfterPayment(orderId: string): void {
+  revalidatePath("/orders");
+  revalidatePath(`/orders/${orderId}`);
+  revalidatePath("/kargo");
+}
 
 function normalizePaidAt(s?: string): string {
   if (!s) return new Date().toISOString();
@@ -73,8 +81,9 @@ export async function addPaymentAction(
   });
   // A payment that completes the total queues the order's invoice.
   scheduleInvoiceProcessing();
-  revalidatePath("/orders");
-  revalidatePath(`/orders/${order_id}`);
+  // ...and sends a paid cargo order to the /kargo prep queue.
+  await confirmPaidCargoOrder(order_id, { id: user.id });
+  revalidateAfterPayment(order_id);
   return { status: "success" };
 }
 
@@ -92,7 +101,14 @@ export async function markOrderFullyPaidAction(input: {
   const order = orderRes.value;
 
   const balance = order.total_minor - order.amount_paid_minor;
-  if (balance <= 0) return { status: "success" }; // already settled
+  if (balance <= 0) {
+    // Already settled — but a paid cargo order left pending (paid before
+    // auto-confirm existed) still belongs in the /kargo queue.
+    if ((await confirmPaidCargoOrder(order.id, { id: user.id })) === "confirmed") {
+      revalidateAfterPayment(order.id);
+    }
+    return { status: "success" };
+  }
 
   const channel: PaymentChannel =
     input.channel ??
@@ -116,8 +132,8 @@ export async function markOrderFullyPaidAction(input: {
     after: { amount_minor: balance, channel, shortcut: "full" },
   });
   scheduleInvoiceProcessing();
-  revalidatePath("/orders");
-  revalidatePath(`/orders/${order.id}`);
+  await confirmPaidCargoOrder(order.id, { id: user.id });
+  revalidateAfterPayment(order.id);
   return { status: "success" };
 }
 

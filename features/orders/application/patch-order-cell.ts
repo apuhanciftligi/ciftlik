@@ -19,6 +19,7 @@ import {
   findOrderListItemById,
   patchOrderCell as repoPatch,
 } from "@/features/orders/infrastructure/order.repository";
+import { confirmPaidCargoOrder } from "@/features/orders/application/confirm-paid-cargo-order";
 import { transitionOrderAction } from "@/features/orders/application/transition-order";
 import { assertAdmin } from "@/features/auth/application/assert-admin";
 import { logAudit } from "@/shared/audit/log-audit";
@@ -89,6 +90,14 @@ export async function patchOrderCellAction(
     after: { [parsed.data.field]: parsed.data.value },
     metadata: { source: "data_grid_inline_edit", field: parsed.data.field },
   });
+
+  // Marking a cargo order paid sends it to the /kargo prep queue. Its status
+  // changed too, so hand the grid the re-read row instead of the patched one.
+  if (parsed.data.field === "payment_status" && parsed.data.value === "paid") {
+    if ((await confirmPaidCargoOrder(orderId, { id: user.id })) === "confirmed") {
+      return findOrderListItemById(orderId);
+    }
+  }
 
   // No revalidatePath here: the grid is optimistic and the realtime hook fires
   // a single debounced confirm-refresh after the user pauses (self-write

@@ -270,7 +270,7 @@ export async function handlePaytrCallback(payload: {
   // time. A failure here is logged and still acknowledged: the money is
   // booked, and the admin can confirm the order by hand.
   const confirmOutcome = await runWithSupabaseClient(getSupabaseAdminClient(), () =>
-    confirmPaidCargoOrder(orderId),
+    confirmPaidCargoOrder(orderId, { id: null }, { source: "paytr" }),
   );
   logger.info({ orderId, outcome: confirmOutcome }, "paytr_paid_cargo_confirm");
 
