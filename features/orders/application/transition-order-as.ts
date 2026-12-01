@@ -41,7 +41,7 @@ export type TransitionOrderResult =
 
 export interface TransitionOptions {
   /** Where the change came from; lands in the audit row so MCP / sync edits are traceable. */
-  readonly source?: "panel" | "mcp" | "aras_sync";
+  readonly source?: "panel" | "mcp" | "aras_sync" | "paytr";
 }
 
 /** `actor.id` is null for system writers (the Aras status sync cron). */
