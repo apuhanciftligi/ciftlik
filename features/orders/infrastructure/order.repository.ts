@@ -13,6 +13,7 @@ import "server-only";
 
 import {
   ExternalApiError,
+  InvalidTransitionError,
   NotFoundError,
   ValidationError,
 } from "@/shared/errors/app-error";
@@ -362,18 +363,27 @@ export async function listOrders(
 
 export interface PersistTransitionInput {
   order_id: string;
+  /** The status the caller read and validated the transition from. */
+  from_status: OrderStatus;
   to_status: OrderStatus;
   reason: string | null;
-  actor_id: string;
+  /** Null for system writers (the Aras status sync cron). */
+  actor_id: string | null;
 }
 
+/**
+ * Compare-and-set: writes only if the order is still in `from_status`, so two
+ * writers racing on one order (an admin and the Aras sync, say) can never
+ * overwrite each other — e.g. turn a delivered order back into shipped.
+ */
 export async function persistTransition(
   input: PersistTransitionInput,
-): Promise<Result<void, ExternalApiError>> {
+): Promise<Result<void, ExternalApiError | InvalidTransitionError>> {
   const supabase = await createSupabaseServerClient();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { error } = await (supabase as any).rpc("transition_order_status", {
+  const { data, error } = await (supabase as any).rpc("transition_order_status_from", {
     p_order_id: input.order_id,
+    p_from_status: input.from_status,
     p_to_status: input.to_status,
     p_reason: input.reason,
     p_actor_id: input.actor_id,
@@ -384,6 +394,17 @@ export async function persistTransition(
       "persist_transition_failed",
     );
     return err(new ExternalApiError({ message: error.message, cause: error }));
+  }
+  if (data !== true) {
+    logger.warn(
+      { orderId: input.order_id, from: input.from_status, to: input.to_status },
+      "persist_transition_stale",
+    );
+    return err(
+      new InvalidTransitionError({
+        message: "Sipariş durumu bu arada değişti. Sayfayı yenileyip tekrar deneyin.",
+      }),
+    );
   }
   return ok(undefined);
 }

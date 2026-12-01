@@ -165,7 +165,7 @@ export async function getArasLabels(orderId: string): Promise<Result<ArasLabel[]
  * running it twice is safe.
  */
 async function cancelAtAras(
-  actor: { readonly id: string },
+  actor: { readonly id: string | null },
   creds: ArasCredentials,
   orderId: string,
   integrationCode: string,
@@ -240,7 +240,7 @@ export async function cancelArasShipmentAs(
  * audited, never returned to the caller.
  */
 export async function cancelArasShipmentIfSent(
-  actor: { readonly id: string },
+  actor: { readonly id: string | null },
   orderId: string,
 ): Promise<void> {
   const code = await findArasIntegrationCode(orderId);

@@ -40,12 +40,13 @@ export type TransitionOrderResult =
   | { status: "error"; message: string };
 
 export interface TransitionOptions {
-  /** Where the change came from; lands in the audit row so MCP edits are traceable. */
-  readonly source?: "panel" | "mcp";
+  /** Where the change came from; lands in the audit row so MCP / sync edits are traceable. */
+  readonly source?: "panel" | "mcp" | "aras_sync";
 }
 
+/** `actor.id` is null for system writers (the Aras status sync cron). */
 export async function transitionOrderAs(
-  actor: { readonly id: string },
+  actor: { readonly id: string | null },
   input: TransitionInput,
   options: TransitionOptions = {},
 ): Promise<TransitionOrderResult> {
@@ -68,6 +69,7 @@ export async function transitionOrderAs(
 
   const persisted = await persistTransition({
     order_id: input.order_id,
+    from_status: orderResult.value.status,
     to_status: input.to_status,
     reason: input.reason ?? null,
     actor_id: actor.id,

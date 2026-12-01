@@ -66,6 +66,7 @@ describe("transitionOrderAs", () => {
     });
     expect(persistTransition).toHaveBeenCalledWith({
       order_id: ID,
+      from_status: "pending",
       to_status: "confirmed",
       reason: null,
       actor_id: "admin-7",

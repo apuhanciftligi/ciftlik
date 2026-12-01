@@ -51,6 +51,7 @@ export async function revertDeliveryAction(
 
   const persisted = await persistTransition({
     order_id: input.order_id,
+    from_status: "delivered",
     to_status: "confirmed",
     reason: "Teslimat geri alındı (düzeltme)",
     actor_id: user.id,

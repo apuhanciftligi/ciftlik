@@ -79,6 +79,7 @@ export async function completeDeliveryAction(
 
     const persisted = await persistTransition({
       order_id: input.order_id,
+      from_status: order.status,
       to_status: to,
       reason: null,
       actor_id: user.id,

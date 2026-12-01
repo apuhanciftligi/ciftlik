@@ -87,6 +87,14 @@ const serverSchema = z.object({
   ARAS_SETORDER_PASSWORD: z.string().min(1).optional(),
   ARAS_TEST_MODE: z.enum(["0", "1"]).default("1"),
   ARAS_TRACKING_ACCOUNT_ID: z.string().min(1).optional(),
+  // Aras "Kargo Son Durum Sorgulama" (GetQueryJSON), a separate account from
+  // SetOrder: esasweb.araskargo.com.tr → Entegrasyon İşlemleri → XML Servisleri
+  // → Kayıt Ol. Optional: until all three are set the daily status sync is
+  // off and staff mark cargo orders shipped/delivered by hand. Endpoint
+  // follows ARAS_TEST_MODE.
+  ARAS_QUERY_USERNAME: z.string().min(1).optional(),
+  ARAS_QUERY_PASSWORD: z.string().min(1).optional(),
+  ARAS_QUERY_CUSTOMER_CODE: z.string().min(1).optional(),
 
   // QNB eSolutions e-invoicing (e-Arşiv + e-Fatura). Optional: invoicing is
   // off until the e-Arşiv user, its password, QNB_VKN and QNB_ERP_CODE are
@@ -174,6 +182,9 @@ const rawServer = isServer
       ARAS_SETORDER_PASSWORD: process.env.ARAS_SETORDER_PASSWORD,
       ARAS_TEST_MODE: process.env.ARAS_TEST_MODE,
       ARAS_TRACKING_ACCOUNT_ID: process.env.ARAS_TRACKING_ACCOUNT_ID,
+      ARAS_QUERY_USERNAME: process.env.ARAS_QUERY_USERNAME,
+      ARAS_QUERY_PASSWORD: process.env.ARAS_QUERY_PASSWORD,
+      ARAS_QUERY_CUSTOMER_CODE: process.env.ARAS_QUERY_CUSTOMER_CODE,
       QNB_EARSIV_USERNAME: process.env.QNB_EARSIV_USERNAME,
       QNB_EARSIV_PASSWORD: process.env.QNB_EARSIV_PASSWORD,
       QNB_EFATURA_USERNAME: process.env.QNB_EFATURA_USERNAME,
