@@ -223,14 +223,14 @@ describe("handlePaytrCallback — successful payment", () => {
 describe("handlePaytrCallback — paid cargo order confirmation", () => {
   it("confirms the order into the cargo queue after booking", async () => {
     await handlePaytrCallback(signedPayload());
-    expect(confirmPaidCargoOrder).toHaveBeenCalledWith(ORDER_ID);
+    expect(confirmPaidCargoOrder).toHaveBeenCalledWith(ORDER_ID, { id: null }, { source: "paytr" });
   });
 
   // A retry must heal a confirm that failed on the first notification.
   it("tries again on a retried notification", async () => {
     recordCardPayment.mockResolvedValue({ ok: true, value: { kind: "already_recorded" } });
     await handlePaytrCallback(signedPayload());
-    expect(confirmPaidCargoOrder).toHaveBeenCalledWith(ORDER_ID);
+    expect(confirmPaidCargoOrder).toHaveBeenCalledWith(ORDER_ID, { id: null }, { source: "paytr" });
   });
 
   it("still acknowledges when the confirm fails — the money is booked", async () => {
