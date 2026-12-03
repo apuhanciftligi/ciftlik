@@ -21,6 +21,7 @@ import {
 import { cn } from "@/lib/utils";
 import { formatDate } from "@/shared/utils/date";
 import { formatTRY } from "@/shared/utils/money";
+import { CancelArasButton } from "@/features/cargo/ui/cancel-aras-button";
 import { CargoCardDialog } from "@/features/cargo/ui/cargo-card-dialog";
 import { CargoOrderCard } from "@/features/cargo/ui/cargo-order-card";
 import {
@@ -73,6 +74,7 @@ export function CargoOrderTable({
                   />
                 ) : null}
                 <ArasLabelLink orderId={order.id} recipient={recipients[order.id]} />
+                <ArasCancel orderId={order.id} recipient={recipients[order.id]} />
                 <MarkCargoShippedButton orderId={order.id} />
               </>
             }
@@ -137,6 +139,7 @@ export function CargoOrderTable({
                       />
                     ) : null}
                     <ArasLabelLink orderId={order.id} recipient={recipients[order.id]} />
+                    <ArasCancel orderId={order.id} recipient={recipients[order.id]} />
                     <MarkCargoShippedButton orderId={order.id} />
                     <Link
                       href={`/orders/${order.id}`}
@@ -173,4 +176,16 @@ function ArasLabelLink({
       Etiket
     </Link>
   );
+}
+
+/** "Aras kaydını iptal et" — for a record sent to Aras by mistake; only once sent. */
+function ArasCancel({
+  orderId,
+  recipient,
+}: {
+  orderId: string;
+  recipient: CargoRecipient | undefined;
+}) {
+  if (!recipient?.arasCode) return null;
+  return <CancelArasButton orderId={orderId} arasCode={recipient.arasCode} />;
 }
