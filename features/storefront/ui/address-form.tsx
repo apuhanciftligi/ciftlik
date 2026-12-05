@@ -38,9 +38,11 @@ import { AddressPinCorrector } from "@/components/address/address-pin-corrector"
 import { Checkbox } from "@/components/ui/checkbox";
 import { geocodeAddressAction } from "@/features/geocoding/application/geocode-address-action";
 import { reverseGeocodeAction } from "@/features/geocoding/application/reverse-geocode-action";
+import { findAddressPlacesAction } from "@/features/storefront/application/find-address-places";
 import { saveAddressAction } from "@/features/storefront/application/save-address";
 import { ShopButton } from "@/features/storefront/ui/kit/shop-button";
 import { ShopInput, ShopTextarea } from "@/features/storefront/ui/kit/shop-field";
+import { PlaceChoices } from "@/features/storefront/ui/place-choices";
 import { revealField } from "@/features/storefront/ui/reveal-field";
 import { DETACHED_HOUSE_APARTMENT_NO } from "@/features/storefront/domain/customer-address.schema";
 import {
@@ -58,6 +60,7 @@ import { composeGeocoderQuery, hasGeocodableShape } from "@/shared/utils/address
 import type { ParsedAddress } from "@/components/address/address-autocomplete";
 import type { SavedAddress } from "@/features/storefront/application/list-addresses";
 import type { CoordinateAccuracy, CoordinateSource } from "@/shared/geo/coordinate";
+import type { PlaceCandidate } from "@/shared/geo/tr-places";
 
 /** The fields this form collects, before anything is persisted. */
 export interface CollectedAddress {
@@ -148,6 +151,15 @@ interface FormFields {
   description: string;
 }
 
+/** What a mahalle lookup was asked; `fromDescription` when the mahalle was
+ *  taken from the paste's leftover text rather than a "Mah." phrase. */
+interface PlaceLookup {
+  neighborhood?: string | undefined;
+  district?: string | undefined;
+  city?: string | undefined;
+  fromDescription?: string | undefined;
+}
+
 const emptyFields: FormFields = {
   label: "",
   city: "",
@@ -234,6 +246,17 @@ export function AddressForm({
   const [pasteNote, setPasteNote] = useState<{ ok: boolean; text: string } | null>(null);
   const [pasteApplied, setPasteApplied] = useState(false);
   const lastPasted = useRef("");
+  /** Places a written mahalle can mean, when there are several (see
+   *  lookUpPlace); shown under the box it was written in. */
+  const [placeChoices, setPlaceChoices] = useState<{
+    anchor: "paste" | "neighborhood";
+    query: PlaceLookup;
+    places: readonly PlaceCandidate[];
+  } | null>(null);
+  const placeSeq = useRef(0);
+  /** The Mahalle value last looked up, so leaving the field again unchanged
+   *  (or after a pick filled it) asks nothing. */
+  const lastPlaceLookup = useRef(initial?.neighborhood ?? "");
   const [lookupError, setLookupError] = useState<string | null>(null);
   // Guards against a slow lookup landing after a newer one and overwriting
   // state with a stale result. Shared by both directions of the map/fields
@@ -331,6 +354,82 @@ export function AddressForm({
   const touch = (id: string) =>
     setTouched((prev) => (prev.has(id) ? prev : new Set(prev).add(id)));
 
+  /**
+   * A written mahalle (or ilçe) → il, ilçe and posta kodu, from PTT's list
+   * (find-address-places.ts). One answer fills the fields; several open a
+   * list to pick from; none leaves the fields as written.
+   */
+  async function lookUpPlace(query: PlaceLookup, anchor: "paste" | "neighborhood") {
+    const seq = ++placeSeq.current;
+    const { places } = await findAddressPlacesAction({
+      neighborhood: query.neighborhood,
+      district: query.district,
+      city: query.city,
+    });
+    if (seq !== placeSeq.current) return; // a newer lookup already won
+    const only = places.length === 1 ? places[0] : undefined;
+    if (only) {
+      applyPlace(only, query);
+      setPlaceChoices(null);
+    } else {
+      setPlaceChoices(places.length > 1 ? { anchor, query, places } : null);
+    }
+  }
+
+  function applyPlace(place: PlaceCandidate, query: PlaceLookup) {
+    setFields((prev) => ({
+      ...prev,
+      city: place.city,
+      district: place.district,
+      neighborhood:
+        place.kind === "neighborhood"
+          ? place.neighborhood
+          : // "Sarıyer Mahallesi" that turned out to be the ilçe: the Mahalle
+            // box held the ilçe's name, so it is emptied for the real one.
+            query.neighborhood
+            ? ""
+            : prev.neighborhood,
+      postal_code:
+        place.postal_code !== ""
+          ? place.postal_code
+          : prev.district === place.district
+            ? prev.postal_code
+            : "",
+      // A mahalle found in the leftover text ("Bahçelievler, No 5") was
+      // copied to Adres tarifi by the paste; it now has its own box.
+      description:
+        query.fromDescription && place.kind === "neighborhood"
+          ? prev.description
+              .split(", ")
+              .filter((part) => part !== query.fromDescription)
+              .join(", ")
+          : prev.description,
+    }));
+    lastPlaceLookup.current = place.kind === "neighborhood" ? place.neighborhood : "";
+  }
+
+  function pickPlace(place: PlaceCandidate) {
+    if (!placeChoices) return;
+    applyPlace(place, placeChoices.query);
+    setPlaceChoices(null);
+  }
+
+  /** Leaving the Mahalle box: look up what was typed there, narrowed by the
+   *  il / ilçe already filled in. */
+  function lookUpNeighborhoodField() {
+    const neighborhood = fields.neighborhood.trim();
+    if (neighborhood === "" || neighborhood === lastPlaceLookup.current) return;
+    lastPlaceLookup.current = neighborhood;
+    void lookUpPlace(
+      {
+        neighborhood,
+        district: fields.district.trim() || undefined,
+        city: fields.city.trim() || undefined,
+      },
+      "neighborhood",
+    );
+  }
+
   /** Split a pasted / typed open address into the fields (pasted-address.ts).
    *  Only what it found is overwritten; the customer then checks every field. */
   function applyPasted(text: string) {
@@ -375,6 +474,31 @@ export function AddressForm({
       ok: true,
       text: "Adresinizi aşağıdaki kutucuklara yerleştirdik. Lütfen kontrol edin; kırmızı işaretli kutucuk varsa tamamlayın.",
     });
+
+    // "Bahçelievler, No 5" has no "Mah.": a short word-only part the parser
+    // could not place may still be the mahalle — the lookup says whether it is.
+    const fromDescription =
+      !parsed.neighborhood && !parsed.district
+        ? parsed.description
+            ?.split(", ")
+            .find((part) => !/\d/.test(part) && part.length <= 40)
+        : undefined;
+    const neighborhood = parsed.neighborhood ?? fromDescription;
+    if (neighborhood || parsed.district) {
+      lastPlaceLookup.current = neighborhood ?? "";
+      void lookUpPlace(
+        {
+          neighborhood,
+          district: parsed.district,
+          // A delivery basket can only go to our province.
+          city: parsed.city ?? (needsPin ? DELIVERY_PROVINCE : undefined),
+          fromDescription: parsed.neighborhood ? undefined : fromDescription,
+        },
+        "paste",
+      );
+    } else {
+      setPlaceChoices(null);
+    }
   }
   /** aria wiring + blur tracking for a field that may be shown as missing. */
   const invalid = (id: string) => ({
@@ -777,6 +901,14 @@ export function AddressForm({
             {pasteNote.text}
           </p>
         ) : null}
+        {placeChoices?.anchor === "paste" ? (
+          <PlaceChoices
+            asked={placeChoices.query.neighborhood ?? placeChoices.query.district ?? ""}
+            places={placeChoices.places}
+            onPick={pickPlace}
+            onDismiss={() => setPlaceChoices(null)}
+          />
+        ) : null}
       </div>
 
       <p className="text-base text-muted-foreground">
@@ -823,12 +955,26 @@ export function AddressForm({
           <ShopInput
             id="af-neighborhood"
             {...invalid("af-neighborhood")}
+            onBlur={() => {
+              touch("af-neighborhood");
+              lookUpNeighborhoodField();
+            }}
             value={fields.neighborhood}
             onChange={(e) => set({ neighborhood: e.target.value })}
             required
             disabled={saving}
           />
         </Field>
+        {placeChoices?.anchor === "neighborhood" ? (
+          <div className="sm:col-span-2">
+            <PlaceChoices
+              asked={placeChoices.query.neighborhood ?? ""}
+              places={placeChoices.places}
+              onPick={pickPlace}
+              onDismiss={() => setPlaceChoices(null)}
+            />
+          </div>
+        ) : null}
         <Field
           required={doorRequired}
           label={doorRequired ? "Cadde / Sokak" : "Cadde / Sokak (opsiyonel)"}
