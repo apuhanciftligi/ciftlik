@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { buildPlaceIndex, findPlaces, placeKey } from "@/shared/geo/tr-places";
+import {
+  buildPlaceIndex,
+  findPlaces,
+  listDistricts,
+  listNeighborhoods,
+  placeKey,
+} from "@/shared/geo/tr-places";
 import { TR_NEIGHBORHOODS_DATA } from "@/shared/geo/tr-neighborhoods.data";
 import { TR_PROVINCES } from "@/shared/geo/tr-province";
 
@@ -96,5 +102,30 @@ describe("buildPlaceIndex", () => {
         postal_code: "23402",
       },
     ]);
+  });
+});
+
+describe("listDistricts / listNeighborhoods", () => {
+  it("lists an il's ilçeler alphabetically, whatever the case it is written in", () => {
+    expect(listDistricts("MALATYA")).toEqual([
+      "Akçadağ", "Arapgir", "Arguvan", "Battalgazi", "Darende", "Doğanşehir",
+      "Doğanyol", "Hekimhan", "Kale", "Kuluncak", "Pütürge", "Yazıhan", "Yeşilyurt",
+    ]);
+    expect(listDistricts("Isparta")).toContain("Merkez");
+  });
+
+  it("lists an ilçe's mahalles with their postal codes", () => {
+    const places = listNeighborhoods("Malatya", "battalgazi");
+    expect(places.length).toBeGreaterThan(50);
+    expect(places).toContainEqual(
+      expect.objectContaining({ neighborhood: "Fırat", postal_code: "44320" }),
+    );
+    const names = places.map((p) => p.neighborhood);
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, "tr")));
+  });
+
+  it("returns [] for names not in the list", () => {
+    expect(listDistricts("Atlantis")).toEqual([]);
+    expect(listNeighborhoods("Malatya", "Kadıköy")).toEqual([]);
   });
 });

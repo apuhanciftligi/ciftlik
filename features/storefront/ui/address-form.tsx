@@ -38,11 +38,15 @@ import { AddressPinCorrector } from "@/components/address/address-pin-corrector"
 import { Checkbox } from "@/components/ui/checkbox";
 import { geocodeAddressAction } from "@/features/geocoding/application/geocode-address-action";
 import { reverseGeocodeAction } from "@/features/geocoding/application/reverse-geocode-action";
-import { findAddressPlacesAction } from "@/features/storefront/application/find-address-places";
+import {
+  findAddressPlacesAction,
+  listAddressDistrictsAction,
+  listAddressNeighborhoodsAction,
+} from "@/features/storefront/application/find-address-places";
 import { saveAddressAction } from "@/features/storefront/application/save-address";
 import { ShopButton } from "@/features/storefront/ui/kit/shop-button";
 import { ShopInput, ShopTextarea } from "@/features/storefront/ui/kit/shop-field";
-import { PlaceChoices } from "@/features/storefront/ui/place-choices";
+import { ChoiceList, type Choice } from "@/features/storefront/ui/choice-list";
 import { revealField } from "@/features/storefront/ui/reveal-field";
 import { DETACHED_HOUSE_APARTMENT_NO } from "@/features/storefront/domain/customer-address.schema";
 import {
@@ -54,7 +58,12 @@ import {
   DELIVERY_PROVINCE,
   DELIVERY_PROVINCE_CENTER,
 } from "@/features/storefront/domain/storefront.config";
-import { isSameProvince } from "@/shared/geo/tr-province";
+import {
+  TR_PROVINCES,
+  findTurkishProvince,
+  isSameProvince,
+  normalizeProvince,
+} from "@/shared/geo/tr-province";
 import { composeGeocoderQuery, hasGeocodableShape } from "@/shared/utils/address";
 
 import type { ParsedAddress } from "@/components/address/address-autocomplete";
@@ -150,6 +159,20 @@ interface FormFields {
   postal_code: string;
   description: string;
 }
+
+/** The İl → İlçe → Mahalle lists, each opened under its own field. */
+type PickerKind = "city" | "district" | "neighborhood";
+
+/** İl list, owner's order (2026-12-05): our own province, then the three
+ *  biggest cities, then the rest alphabetically. */
+const TOP_CITIES = [DELIVERY_PROVINCE, "Ankara", "İstanbul", "İzmir"];
+const CITY_CHOICES: readonly Choice[] = [
+  ...TOP_CITIES,
+  ...TR_PROVINCES.filter((name) => !TOP_CITIES.some((top) => isSameProvince(name, top))),
+].map((name) => ({ key: name, label: name }));
+
+const neighborhoodChoiceKey = (place: PlaceCandidate) =>
+  `${place.neighborhood}|${place.postal_code}`;
 
 /** What a mahalle lookup was asked; `fromDescription` when the mahalle was
  *  taken from the paste's leftover text rather than a "Mah." phrase. */
@@ -257,6 +280,25 @@ export function AddressForm({
   /** The Mahalle value last looked up, so leaving the field again unchanged
    *  (or after a pick filled it) asks nothing. */
   const lastPlaceLookup = useRef(initial?.neighborhood ?? "");
+  /** The open İl / İlçe / Mahalle list, and whether the customer has typed in
+   *  its field since it opened — only then does the field's text narrow it, so
+   *  tapping an already filled "Malatya" still shows all 81. */
+  const [picker, setPicker] = useState<PickerKind | null>(null);
+  const [pickerTyped, setPickerTyped] = useState(false);
+  /** A list closed with "kendim yazacağım" stays closed while its field keeps
+   *  the focus; it opens again once the customer comes back to the field. */
+  const [pickerDismissed, setPickerDismissed] = useState<PickerKind | null>(null);
+  /** Where to go once a closed list is gone (see the effect after the pick
+   *  handlers): measured before, the field sat a whole list lower. */
+  const revealAfterRender = useRef<{ id: string; focus: boolean } | null>(null);
+  const [districtList, setDistrictList] = useState<{
+    city: string;
+    districts: readonly string[];
+  } | null>(null);
+  const [neighborhoodList, setNeighborhoodList] = useState<{
+    key: string;
+    places: readonly PlaceCandidate[];
+  } | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   // Guards against a slow lookup landing after a newer one and overwriting
   // state with a stale result. Shared by both directions of the map/fields
@@ -284,6 +326,45 @@ export function AddressForm({
   const showMap = needsPin || isSameProvince(fields.city, DELIVERY_PROVINCE);
   const pinUsed = showMap && hasPin;
 
+  // ---- İl → İlçe → Mahalle lists (PTT, find-address-places.ts) -------------
+  // A field holding a name from the list (typed, pasted, picked or filled by
+  // the map) loads the next list; anything else stays free text, so an old
+  // saved address or a mahalle PTT does not know yet still works.
+  const listedCity = findTurkishProvince(fields.city.trim());
+  const districts =
+    listedCity && districtList?.city === listedCity ? districtList.districts : null;
+  const listedDistrict =
+    districts?.find((name) => normalizeProvince(name) === normalizeProvince(fields.district)) ??
+    null;
+  const neighborhoodKey = listedCity && listedDistrict ? `${listedCity}|${listedDistrict}` : null;
+  const neighborhoods =
+    neighborhoodKey && neighborhoodList?.key === neighborhoodKey ? neighborhoodList.places : null;
+  // A delivery basket only goes to our province: its İl is not a choice.
+  const cityLocked = mode === "route" && isSameProvince(fields.city, DELIVERY_PROVINCE);
+
+  useEffect(() => {
+    if (!listedCity) return;
+    let live = true;
+    void listAddressDistrictsAction(listedCity).then(({ districts: list }) => {
+      if (live) setDistrictList({ city: listedCity, districts: list });
+    });
+    return () => {
+      live = false;
+    };
+  }, [listedCity]);
+  useEffect(() => {
+    if (!listedCity || !listedDistrict) return;
+    let live = true;
+    void listAddressNeighborhoodsAction({ city: listedCity, district: listedDistrict }).then(
+      ({ neighborhoods: list }) => {
+        if (live) setNeighborhoodList({ key: `${listedCity}|${listedDistrict}`, places: list });
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [listedCity, listedDistrict]);
+
   // ---- Guest checkout: live collection (see `onCollect`) ---------------------
   const collected = useMemo<CollectedAddress>(
     () => ({
@@ -304,9 +385,9 @@ export function AddressForm({
     const need = (value: string, label: string, target: string, message: string) => {
       if (value.trim() === "") missing.push({ label, target, message });
     };
-    need(fields.city, "İl", "af-city", "İlinizi yazın.");
-    need(fields.district, "İlçe", "af-district", "İlçenizi yazın.");
-    need(fields.neighborhood, "Mahalle", "af-neighborhood", "Mahallenizi yazın.");
+    need(fields.city, "İl", "af-city", "İlinizi listeden seçin.");
+    need(fields.district, "İlçe", "af-district", "İlçenizi listeden seçin.");
+    need(fields.neighborhood, "Mahalle", "af-neighborhood", "Mahallenizi listeden seçin veya yazın.");
     if (doorRequired) {
       need(fields.street, "Cadde / Sokak", "af-street", "Cadde veya sokak adını yazın.");
       need(fields.building_no, "Bina no", "af-building", "Bina numarasını yazın.");
@@ -427,6 +508,175 @@ export function AddressForm({
         city: fields.city.trim() || undefined,
       },
       "neighborhood",
+    );
+  }
+
+  function openPicker(kind: PickerKind) {
+    if (pickerDismissed === kind || (kind === "city" && cityLocked)) return;
+    if (picker !== kind) {
+      setPicker(kind);
+      setPickerTyped(false);
+    }
+  }
+
+  /** Typing in a list's field narrows that list (and opens it). */
+  function typeInPicker(kind: PickerKind, patch: Partial<FormFields>) {
+    set(patch);
+    openPicker(kind);
+    setPickerTyped(true);
+  }
+
+  /** After a pick the next list opens by itself and scrolls into view —
+   *  without focusing its field, which would raise the phone keyboard over it. */
+  function openNextPicker(next: PickerKind, fieldId: string) {
+    setPicker(next);
+    setPickerTyped(false);
+    setPickerDismissed(null);
+    revealAfterRender.current = { id: fieldId, focus: false };
+  }
+
+  function dismissPicker(kind: PickerKind) {
+    setPicker(null);
+    setPickerDismissed(kind);
+  }
+
+  // A new il or ilçe empties what hung below it: Battalgazi's mahalles mean
+  // nothing in Yüreğir.
+  function pickCity(city: string) {
+    setFields((prev) =>
+      isSameProvince(prev.city, city)
+        ? { ...prev, city }
+        : { ...prev, city, district: "", neighborhood: "", postal_code: "" },
+    );
+    openNextPicker("district", "af-district");
+  }
+
+  function pickDistrict(district: string) {
+    setFields((prev) =>
+      normalizeProvince(prev.district) === normalizeProvince(district)
+        ? { ...prev, district }
+        : { ...prev, district, neighborhood: "", postal_code: "" },
+    );
+    openNextPicker("neighborhood", "af-neighborhood");
+  }
+
+  function pickNeighborhood(key: string) {
+    const place = neighborhoods?.find((candidate) => neighborhoodChoiceKey(candidate) === key);
+    if (!place) return;
+    set({ neighborhood: place.neighborhood, postal_code: place.postal_code });
+    lastPlaceLookup.current = place.neighborhood;
+    setPicker(null);
+    // Next comes the street, which is typed: the keyboard is wanted now.
+    revealAfterRender.current = { id: "af-street", focus: true };
+  }
+
+  useEffect(() => {
+    const target = revealAfterRender.current;
+    if (!target) return;
+    revealAfterRender.current = null;
+    if (target.focus) {
+      revealField(target.id);
+      return;
+    }
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    document
+      .getElementById(target.id)
+      ?.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+  }, [picker]);
+
+  /** A field and its list share `data-picker`; focus landing anywhere else
+   *  closes the open list. */
+  function closePickerOnFocusElsewhere(target: EventTarget) {
+    const owner =
+      target instanceof HTMLElement
+        ? target.closest<HTMLElement>("[data-picker]")?.dataset.picker
+        : undefined;
+    if (owner !== picker) setPicker(null);
+    if (owner !== pickerDismissed) setPickerDismissed(null);
+  }
+
+  function pickerPanel(kind: PickerKind) {
+    if (picker !== kind || saving) return null;
+    if (kind === "city") {
+      return (
+        <ChoiceList
+          heading="İlinizi seçin"
+          choices={CITY_CHOICES}
+          query={pickerTyped ? fields.city : ""}
+          onPick={pickCity}
+          onDismiss={() => dismissPicker("city")}
+          dismissLabel="Listeyi kapat"
+        />
+      );
+    }
+    if (kind === "district") {
+      return (
+        <ChoiceList
+          heading="İlçenizi seçin"
+          choices={(districts ?? []).map((name) => ({ key: name, label: name }))}
+          query={pickerTyped ? fields.district : ""}
+          status={
+            !listedCity
+              ? "Önce ilinizi listeden seçin."
+              : districts === null
+                ? "İlçeler yükleniyor…"
+                : undefined
+          }
+          onPick={pickDistrict}
+          onDismiss={() => dismissPicker("district")}
+          dismissLabel="İlçem listede yok, kendim yazacağım"
+        />
+      );
+    }
+    return (
+      <ChoiceList
+        heading="Mahallenizi seçin"
+        choices={(neighborhoods ?? []).map((place) => ({
+          key: neighborhoodChoiceKey(place),
+          label: place.neighborhood,
+          detail: place.postal_code ? `Posta kodu ${place.postal_code}` : undefined,
+        }))}
+        query={pickerTyped ? fields.neighborhood : ""}
+        status={
+          !listedDistrict
+            ? listedCity
+              ? "Önce ilçenizi listeden seçin."
+              : "Önce il ve ilçenizi listeden seçin."
+            : neighborhoods === null
+              ? "Mahalleler yükleniyor…"
+              : undefined
+        }
+        onPick={pickNeighborhood}
+        onDismiss={() => dismissPicker("neighborhood")}
+        dismissLabel="Mahallem listede yok, kendim yazacağım"
+      />
+    );
+  }
+
+  /** "Bahçelievler exists in N places — which is yours?" (see lookUpPlace). */
+  function placeChoicesPanel() {
+    if (!placeChoices) return null;
+    const { query, places } = placeChoices;
+    const asked = query.neighborhood ?? query.district ?? "";
+    return (
+      <ChoiceList
+        heading={`“${asked}” adında ${places.length} yer var. Sizinki hangisi?`}
+        choices={places.map((place, index) => ({
+          key: String(index),
+          label: place.kind === "district" ? `${place.district} (ilçe)` : place.neighborhood,
+          detail: [
+            place.kind === "district" ? place.city : `${place.district} / ${place.city}`,
+            place.postal_code,
+          ]
+            .filter(Boolean)
+            .join(" · "),
+        }))}
+        onPick={(key) => {
+          const place = places[Number(key)];
+          if (place) pickPlace(place);
+        }}
+        onDismiss={() => setPlaceChoices(null)}
+      />
     );
   }
 
@@ -868,7 +1118,10 @@ export function AddressForm({
     // `shop-address`: the hook theme.css uses to bring the map's hint and the
     // address search box (shared components, also used by the admin) up to
     // the shop's sizes without editing those files.
-    <div className="shop-address flex flex-col gap-5 rounded-3xl border border-border bg-card p-4 sm:p-5">
+    <div
+      className="shop-address flex flex-col gap-5 rounded-3xl border border-border bg-card p-4 sm:p-5"
+      onFocusCapture={(e) => closePickerOnFocusElsewhere(e.target)}
+    >
       <div className="flex flex-col gap-2">
         <label htmlFor="af-paste" className={labelClass}>
           Açık adresinizi buraya yazın veya yapıştırın
@@ -901,14 +1154,7 @@ export function AddressForm({
             {pasteNote.text}
           </p>
         ) : null}
-        {placeChoices?.anchor === "paste" ? (
-          <PlaceChoices
-            asked={placeChoices.query.neighborhood ?? placeChoices.query.district ?? ""}
-            places={placeChoices.places}
-            onPick={pickPlace}
-            onDismiss={() => setPlaceChoices(null)}
-          />
-        ) : null}
+        {placeChoices?.anchor === "paste" ? placeChoicesPanel() : null}
       </div>
 
       <p className="text-base text-muted-foreground">
@@ -929,51 +1175,80 @@ export function AddressForm({
             />
           </Field>
         )}
-        <Field required label="İl" htmlFor="af-city" error={missingByTarget.get("af-city")}>
-          <ShopInput
-            id="af-city"
-            {...invalid("af-city")}
-            value={fields.city}
-            onChange={(e) => set({ city: e.target.value })}
-            autoComplete="address-level1"
-            required
-            disabled={saving}
-          />
-        </Field>
-        <Field required label="İlçe" htmlFor="af-district" error={missingByTarget.get("af-district")}>
-          <ShopInput
-            id="af-district"
-            {...invalid("af-district")}
-            value={fields.district}
-            onChange={(e) => set({ district: e.target.value })}
-            autoComplete="address-level2"
-            required
-            disabled={saving}
-          />
-        </Field>
-        <Field required label="Mahalle" htmlFor="af-neighborhood" error={missingByTarget.get("af-neighborhood")}>
-          <ShopInput
-            id="af-neighborhood"
-            {...invalid("af-neighborhood")}
-            onBlur={() => {
-              touch("af-neighborhood");
-              lookUpNeighborhoodField();
-            }}
-            value={fields.neighborhood}
-            onChange={(e) => set({ neighborhood: e.target.value })}
-            required
-            disabled={saving}
-          />
-        </Field>
-        {placeChoices?.anchor === "neighborhood" ? (
-          <div className="sm:col-span-2">
-            <PlaceChoices
-              asked={placeChoices.query.neighborhood ?? ""}
-              places={placeChoices.places}
-              onPick={pickPlace}
-              onDismiss={() => setPlaceChoices(null)}
+        {/* İl → İlçe → Mahalle: tapping a field opens its list under it; a
+            pick opens the next one. The fields stay typeable — typing
+            narrows the list, and a name the list lacks is kept as written. */}
+        <div data-picker="city" className="min-w-0">
+          <Field required label="İl" htmlFor="af-city" error={missingByTarget.get("af-city")}>
+            <ShopInput
+              id="af-city"
+              {...invalid("af-city")}
+              value={fields.city}
+              onFocus={() => openPicker("city")}
+              onClick={() => openPicker("city")}
+              onChange={(e) => typeInPicker("city", { city: e.target.value })}
+              autoComplete="address-level1"
+              readOnly={cityLocked}
+              required
+              disabled={saving}
             />
+          </Field>
+        </div>
+        {picker === "city" ? (
+          <div data-picker="city" className="sm:col-span-2">
+            {pickerPanel("city")}
           </div>
+        ) : null}
+        <div data-picker="district" className="min-w-0">
+          <Field required label="İlçe" htmlFor="af-district" error={missingByTarget.get("af-district")}>
+            <ShopInput
+              id="af-district"
+              {...invalid("af-district")}
+              value={fields.district}
+              onFocus={() => openPicker("district")}
+              onClick={() => openPicker("district")}
+              onChange={(e) => typeInPicker("district", { district: e.target.value })}
+              autoComplete="address-level2"
+              required
+              disabled={saving}
+            />
+          </Field>
+        </div>
+        {picker === "district" ? (
+          <div data-picker="district" className="sm:col-span-2">
+            {pickerPanel("district")}
+          </div>
+        ) : null}
+        <div data-picker="neighborhood" className="min-w-0">
+          <Field required label="Mahalle" htmlFor="af-neighborhood" error={missingByTarget.get("af-neighborhood")}>
+            <ShopInput
+              id="af-neighborhood"
+              {...invalid("af-neighborhood")}
+              onBlur={(e) => {
+                touch("af-neighborhood");
+                // A tap on its own list is not "leaving the field".
+                const next = e.relatedTarget;
+                const toOwnList =
+                  next instanceof HTMLElement &&
+                  next.closest<HTMLElement>("[data-picker]")?.dataset.picker === "neighborhood";
+                if (!toOwnList) lookUpNeighborhoodField();
+              }}
+              value={fields.neighborhood}
+              onFocus={() => openPicker("neighborhood")}
+              onClick={() => openPicker("neighborhood")}
+              onChange={(e) => typeInPicker("neighborhood", { neighborhood: e.target.value })}
+              required
+              disabled={saving}
+            />
+          </Field>
+        </div>
+        {picker === "neighborhood" ? (
+          <div data-picker="neighborhood" className="sm:col-span-2">
+            {pickerPanel("neighborhood")}
+          </div>
+        ) : null}
+        {placeChoices?.anchor === "neighborhood" ? (
+          <div className="sm:col-span-2">{placeChoicesPanel()}</div>
         ) : null}
         <Field
           required={doorRequired}
