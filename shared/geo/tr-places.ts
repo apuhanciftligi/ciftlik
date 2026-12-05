@@ -52,9 +52,16 @@ export function placeKey(raw: string): string {
   return words.join(" ");
 }
 
+interface DistrictEntry {
+  district: string;
+  neighborhoods: PlaceCandidate[];
+}
+
 interface PlaceIndex {
   neighborhoods: ReadonlyMap<string, readonly PlaceCandidate[]>;
   districts: ReadonlyMap<string, readonly PlaceCandidate[]>;
+  /** il key → ilçe key → its mahalles, in PTT's (alphabetical) order. */
+  tree: ReadonlyMap<string, ReadonlyMap<string, DistrictEntry>>;
 }
 
 function push(map: Map<string, PlaceCandidate[]>, key: string, value: PlaceCandidate) {
@@ -67,13 +74,20 @@ function push(map: Map<string, PlaceCandidate[]>, key: string, value: PlaceCandi
 export function buildPlaceIndex(data: string): PlaceIndex {
   const neighborhoods = new Map<string, PlaceCandidate[]>();
   const districts = new Map<string, PlaceCandidate[]>();
+  const tree = new Map<string, Map<string, DistrictEntry>>();
   let city = "";
   let district = "";
+  let entry: DistrictEntry | null = null;
   for (const line of data.split("\n")) {
     const [left = "", right = ""] = line.split("|");
     if (left.startsWith("@")) {
       city = left.slice(1);
       district = right;
+      entry = { district, neighborhoods: [] };
+      const cityKey = placeKey(city);
+      const cityDistricts = tree.get(cityKey) ?? new Map<string, DistrictEntry>();
+      cityDistricts.set(placeKey(district), entry);
+      tree.set(cityKey, cityDistricts);
       // "Merkez" is no one's answer to "which district?": it exists in
       // dozens of provinces and says nothing on its own.
       if (placeKey(district) !== "merkez") {
@@ -86,16 +100,18 @@ export function buildPlaceIndex(data: string): PlaceIndex {
         });
       }
     } else if (left !== "") {
-      push(neighborhoods, placeKey(left), {
+      const place: PlaceCandidate = {
         kind: "neighborhood",
         city,
         district,
         neighborhood: left,
         postal_code: right,
-      });
+      };
+      push(neighborhoods, placeKey(left), place);
+      entry?.neighborhoods.push(place);
     }
   }
-  return { neighborhoods, districts };
+  return { neighborhoods, districts, tree };
 }
 
 let index: PlaceIndex | null = null;
@@ -135,4 +151,25 @@ export function findPlaces(query: PlaceQuery, data: PlaceIndex = placeIndex()): 
       (cityKey === "" || placeKey(place.city) === cityKey) &&
       (districtKey === "" || neighborhoodKey === "" || placeKey(place.district) === districtKey),
   );
+}
+
+/** The ilçe names of an il, alphabetical; [] for a name that is no il. */
+export function listDistricts(city: string, data: PlaceIndex = placeIndex()): string[] {
+  const districts = data.tree.get(placeKey(city));
+  if (!districts) return [];
+  return [...districts.values()]
+    .map((entry) => entry.district)
+    .sort((a, b) => a.localeCompare(b, "tr"));
+}
+
+/** The mahalles (and villages) of an ilçe, alphabetical; [] when the il or
+ *  ilçe is not in the list. */
+export function listNeighborhoods(
+  city: string,
+  district: string,
+  data: PlaceIndex = placeIndex(),
+): PlaceCandidate[] {
+  const entry = data.tree.get(placeKey(city))?.get(placeKey(district));
+  if (!entry) return [];
+  return [...entry.neighborhoods].sort((a, b) => a.neighborhood.localeCompare(b.neighborhood, "tr"));
 }

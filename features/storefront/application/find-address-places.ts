@@ -1,11 +1,13 @@
 "use server";
 
 /**
- * Address form: which il / ilçe / posta kodu does the mahalle the customer
- * wrote belong to? (shared/geo/tr-places.ts)
+ * Address form, from PTT's list (shared/geo/tr-places.ts):
  *
- * The form fills the fields itself when there is one answer, and lists the
- * answers when there are several ("Bahçelievler" exists in 220 places).
+ *   - which il / ilçe / posta kodu does the mahalle the customer wrote belong
+ *     to? The form fills the fields itself when there is one answer, and lists
+ *     the answers when there are several ("Bahçelievler" exists in 220 places);
+ *   - the ilçe list of an il and the mahalle list of an ilçe, for the İl →
+ *     İlçe → Mahalle pickers.
  *
  * Read-only and local: no database, no Google call, no session needed — a
  * guest types the address too. Input is capped, and so is the answer.
@@ -13,7 +15,12 @@
 import { z } from "zod";
 
 import { DELIVERY_PROVINCE } from "@/features/storefront/domain/storefront.config";
-import { findPlaces, type PlaceCandidate } from "@/shared/geo/tr-places";
+import {
+  findPlaces,
+  listDistricts,
+  listNeighborhoods,
+  type PlaceCandidate,
+} from "@/shared/geo/tr-places";
 import { isSameProvince } from "@/shared/geo/tr-province";
 
 const MAX_PLACES = 300;
@@ -50,4 +57,24 @@ export async function findAddressPlacesAction(
     )
     .slice(0, MAX_PLACES);
   return { places };
+}
+
+const citySchema = z.string().trim().min(1).max(80);
+
+export async function listAddressDistrictsAction(
+  city: unknown,
+): Promise<{ districts: string[] }> {
+  const parsed = citySchema.safeParse(city);
+  if (!parsed.success) return { districts: [] };
+  return { districts: listDistricts(parsed.data) };
+}
+
+const districtQuerySchema = z.object({ city: citySchema, district: citySchema });
+
+export async function listAddressNeighborhoodsAction(
+  query: unknown,
+): Promise<{ neighborhoods: PlaceCandidate[] }> {
+  const parsed = districtQuerySchema.safeParse(query);
+  if (!parsed.success) return { neighborhoods: [] };
+  return { neighborhoods: listNeighborhoods(parsed.data.city, parsed.data.district) };
 }
