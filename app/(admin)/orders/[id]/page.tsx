@@ -5,6 +5,7 @@ import { loadCustomerProductPriceMap } from "@/features/customers/application/cu
 import { getCustomerById } from "@/features/customers/application/get-customer";
 import { getOrderGifts } from "@/features/orders/application/get-order-gifts";
 import {
+  getCardPaymentFailures,
   getOrderById,
   getOrderEvents,
 } from "@/features/orders/application/get-order";
@@ -20,13 +21,14 @@ interface OrderDetailPageProps {
 export default async function OrderDetailPage({ params }: OrderDetailPageProps) {
   const { id } = await params;
 
-  const [orderResult, eventsResult, productsResult, payments, giftsResult] =
+  const [orderResult, eventsResult, productsResult, payments, giftsResult, cardFailuresResult] =
     await Promise.all([
       getOrderById(id),
       getOrderEvents(id),
       listActiveProducts(),
       getOrderPaymentsAction(id),
       getOrderGifts(id),
+      getCardPaymentFailures(id),
     ]);
 
   if (!orderResult.ok) notFound();
@@ -34,6 +36,7 @@ export default async function OrderDetailPage({ params }: OrderDetailPageProps) 
   const events = eventsResult.ok ? eventsResult.value : [];
   const products = productsResult.ok ? productsResult.value : [];
   const gifts = giftsResult.ok ? giftsResult.value : [];
+  const cardFailures = cardFailuresResult.ok ? cardFailuresResult.value : [];
 
   const [customerResult, customerPriceMap, paymentReminder] = await Promise.all([
     getCustomerById(order.customer_id),
@@ -58,6 +61,7 @@ export default async function OrderDetailPage({ params }: OrderDetailPageProps) 
         events={events}
         customerPrices={Object.fromEntries(customerPriceMap)}
         payments={payments}
+        cardFailures={cardFailures}
         gifts={gifts}
         paymentReminder={paymentReminder}
       />

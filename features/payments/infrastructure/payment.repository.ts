@@ -114,3 +114,45 @@ export async function recordCardPayment(
   // amount_paid_minor from the ledger. Nothing else to write.
   return ok({ kind: "recorded", installmentFeeMinor: check.installmentFeeMinor });
 }
+
+export interface FailedCardOrderSummary {
+  readonly orderNumber: string;
+  readonly totalMinor: number;
+  readonly status: string;
+  readonly paymentStatus: string;
+  readonly customerName: string;
+}
+
+/**
+ * What the admin's "Kart ödemesi alınamadı" bell row needs about the order.
+ * Service-role read like the rest of this module: the caller is the PayTR
+ * webhook, which has already verified the notification's HMAC.
+ */
+export async function readFailedCardOrderSummary(
+  orderId: string,
+): Promise<Result<FailedCardOrderSummary | null, ExternalApiError>> {
+  const supabase = getSupabaseAdminClient();
+
+  const { data, error } = await supabase
+    .from("orders")
+    .select("order_number, total_minor, status, payment_status, customers ( first_name, last_name )")
+    .eq("id", orderId)
+    .maybeSingle();
+  if (error) {
+    logger.error({ orderId, code: error.code }, "failed_card_order_read_failed");
+    return err(new ExternalApiError({ message: error.message, cause: error }));
+  }
+  if (!data) return ok(null);
+
+  const customer = Array.isArray(data.customers) ? data.customers[0] : data.customers;
+  const customerName = [customer?.first_name, customer?.last_name]
+    .filter((part): part is string => Boolean(part))
+    .join(" ");
+  return ok({
+    orderNumber: String(data.order_number),
+    totalMinor: Number(data.total_minor ?? 0),
+    status: String(data.status),
+    paymentStatus: String(data.payment_status),
+    customerName,
+  });
+}

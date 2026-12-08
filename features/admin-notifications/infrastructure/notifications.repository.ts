@@ -42,11 +42,23 @@ function rowToNotification(row: Record<string, unknown>): AdminNotification {
   };
 }
 
+/** Postgres unique_violation. Only `notifications_card_failed_unread_uniq`
+ *  can raise it here: one UNREAD card-failure row per order. */
+const UNIQUE_VIOLATION = "23505";
+
+/**
+ * "duplicate" = a partial unique index already holds an equivalent unread row
+ * (see 20261208182834_kart_odeme_hatasi_bildirimi.sql), so nothing new was
+ * written and there is nothing new to push. Race-free: two PayTR callbacks for
+ * the same order can land in the same second.
+ */
+export type InsertNotificationOutcome = "inserted" | "duplicate";
+
 /** notifications isn't in the generated Database type yet — the repo's
  *  documented un-generated-table cast pattern (pnpm db:types regenerates it). */
 export async function insertNotification(
   input: InsertNotificationInput,
-): Promise<Result<void, AppError>> {
+): Promise<Result<InsertNotificationOutcome, AppError>> {
   const supabase = getSupabaseAdminClient();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { error } = await (supabase as any).from("notifications").insert({
@@ -58,10 +70,14 @@ export async function insertNotification(
     recurring_template_id: input.recurringTemplateId ?? null,
   });
   if (error) {
+    if (error.code === UNIQUE_VIOLATION) {
+      logger.info({ type: input.type }, "notification_insert_duplicate_skipped");
+      return ok("duplicate");
+    }
     logger.error({ code: error.code, type: input.type }, "notification_insert_failed");
     return err(new ExternalApiError({ message: error.message, cause: error }));
   }
-  return ok(undefined);
+  return ok("inserted");
 }
 
 export async function listRecentNotifications(

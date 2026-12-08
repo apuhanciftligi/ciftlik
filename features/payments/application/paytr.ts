@@ -16,10 +16,14 @@ import {
   verifyOrderReturnToken,
   type BasketLine,
 } from "@/features/payments/domain/paytr";
+import { notifyAdminOfFailedCardPayment } from "@/features/admin-notifications/application/notify-admin-card-payment-failed";
 import { scheduleInvoiceProcessing } from "@/features/invoicing/application/process-invoices";
 import { confirmPaidCargoOrder } from "@/features/orders/application/confirm-paid-cargo-order";
 import { requestPaytrToken } from "@/features/payments/infrastructure/paytr-client";
-import { recordCardPayment } from "@/features/payments/infrastructure/payment.repository";
+import {
+  readFailedCardOrderSummary,
+  recordCardPayment,
+} from "@/features/payments/infrastructure/payment.repository";
 import { reportPurchaseToMeta } from "@/features/storefront/application/report-meta-purchase";
 import { sendOrderConfirmationEmail } from "@/features/storefront/application/send-order-confirmation";
 import { logAudit } from "@/shared/audit/log-audit";
@@ -137,7 +141,9 @@ export async function createPaytrPaymentSession(
     // `t` lets the return page re-read this order's payment state while the
     // callback is still in flight, including for a guest with no session.
     merchant_ok_url: `${appUrl}/odeme/basarili?no=${encodeURIComponent(input.orderNumber)}&t=${returnToken}`,
-    merchant_fail_url: `${appUrl}/odeme/basarisiz?no=${encodeURIComponent(input.orderNumber)}`,
+    // Same `t` on the failure URL: it is what lets a GUEST retry this order
+    // with another card in one click, straight from the failure page.
+    merchant_fail_url: `${appUrl}/odeme/basarisiz?no=${encodeURIComponent(input.orderNumber)}&t=${returnToken}`,
   });
   if (!tokenRes.ok) return err(tokenRes.error);
 
@@ -145,6 +151,36 @@ export async function createPaytrPaymentSession(
 }
 
 export type CallbackOutcome = { ok: true } | { ok: false; reason: string };
+
+/**
+ * Tell the admin a card payment fell through, so someone can reach the
+ * customer while they still want the order. Skipped when the order is already
+ * paid (a later attempt or havale settled it — PayTR reports an abandoned
+ * session ~30 minutes after it started) or cancelled. Best-effort: never
+ * blocks acknowledging PayTR.
+ */
+async function notifyAdminOfCardFailure(orderId: string, reason: string | null): Promise<void> {
+  // A throw here would turn the webhook into a 4xx/5xx, PayTR would retry, and
+  // every retry would write another audit row. Catch, log, carry on.
+  try {
+    const summary = await readFailedCardOrderSummary(orderId);
+    if (!summary.ok || !summary.value) return;
+    const order = summary.value;
+    if (order.paymentStatus === "paid" || order.status === "cancelled") return;
+    await notifyAdminOfFailedCardPayment({
+      orderId,
+      orderNumber: order.orderNumber,
+      customerName: order.customerName,
+      totalMinor: order.totalMinor,
+      reason,
+    });
+  } catch (cause) {
+    logger.error(
+      { orderId, message: cause instanceof Error ? cause.message : "unknown" },
+      "paytr_card_failed_notify_threw",
+    );
+  }
+}
 
 /** Verify a PayTR result notification and update the order. */
 export async function handlePaytrCallback(payload: {
@@ -204,6 +240,7 @@ export async function handlePaytrCallback(payload: {
         failed_reason_msg: payload.failed_reason_msg ?? null,
       },
     });
+    await notifyAdminOfCardFailure(orderId, payload.failed_reason_msg ?? null);
     return { ok: true };
   }
 

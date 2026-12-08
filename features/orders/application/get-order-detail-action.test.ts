@@ -21,9 +21,11 @@ vi.mock("@/features/auth/application/assert-admin", () => ({
 
 const getOrderById = vi.fn();
 const getOrderEvents = vi.fn();
+const getCardPaymentFailures = vi.fn();
 vi.mock("@/features/orders/application/get-order", () => ({
   getOrderById: (...a: unknown[]) => getOrderById(...a),
   getOrderEvents: (...a: unknown[]) => getOrderEvents(...a),
+  getCardPaymentFailures: (...a: unknown[]) => getCardPaymentFailures(...a),
 }));
 
 const getOrderGifts = vi.fn();
@@ -59,6 +61,7 @@ beforeEach(() => {
   getOrderById.mockResolvedValue(ok(order));
   getOrderEvents.mockResolvedValue(ok([{ id: "e1" }]));
   listPaymentsForOrder.mockResolvedValue(ok([{ id: "p1" }]));
+  getCardPaymentFailures.mockResolvedValue(ok([{ at: "f1", reason: "Banka terminal hatası." }]));
   getOrderGifts.mockResolvedValue(ok([{ id: "g1" }]));
   loadCustomerProductPriceMap.mockResolvedValue(new Map([["yumurta-30", 4500]]));
   getPaymentReminder.mockResolvedValue(null);
@@ -72,6 +75,7 @@ describe("getOrderDetailAction", () => {
         order,
         events: [{ id: "e1" }],
         payments: [{ id: "p1" }],
+        cardFailures: [{ at: "f1", reason: "Banka terminal hatası." }],
         gifts: [{ id: "g1" }],
         customerPrices: { "yumurta-30": 4500 },
         paymentReminder: null,
@@ -107,12 +111,14 @@ describe("getOrderDetailAction", () => {
   it("degrades timeline / payments / gifts to empty lists instead of failing", async () => {
     getOrderEvents.mockResolvedValue(err(repoError()));
     listPaymentsForOrder.mockResolvedValue(err(repoError()));
+    getCardPaymentFailures.mockResolvedValue(err(repoError()));
     getOrderGifts.mockResolvedValue(err(repoError()));
     const result = await getOrderDetailAction(ORDER_ID);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.value.events).toEqual([]);
     expect(result.value.payments).toEqual([]);
+    expect(result.value.cardFailures).toEqual([]);
     expect(result.value.gifts).toEqual([]);
     expect(result.value.order).toEqual(order);
   });

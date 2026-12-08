@@ -51,6 +51,7 @@ import { formatTRY, parseOptionalTRYInput } from "@/shared/utils/money";
 
 import {
   isAwaitingCardPayment,
+  type CardPaymentFailure,
   type OrderPayment,
 } from "@/features/orders/domain/payment";
 import type { PaymentReminder } from "@/features/orders/application/payment-reminder";
@@ -78,6 +79,8 @@ interface OrderDetailPanelProps {
   /** product_key → flat special price (kuruş) for this order's customer. */
   readonly customerPrices?: Record<string, number>;
   readonly payments: OrderPayment[];
+  /** Failed PayTR attempts, newest first; the section hides when empty. */
+  readonly cardFailures: CardPaymentFailure[];
   readonly gifts: OrderGiftItem[];
   /** "Ödemeyi hatırlat" WhatsApp link (payment-reminder.ts); null hides it. */
   readonly paymentReminder: PaymentReminder | null;
@@ -142,6 +145,7 @@ export function OrderDetailPanel({
   events,
   customerPrices = {},
   payments,
+  cardFailures,
   gifts,
   paymentReminder,
   onMutated,
@@ -265,6 +269,8 @@ export function OrderDetailPanel({
         paymentReminder={paymentReminder}
         {...(onMutated ? { onMutated } : {})}
       />
+
+      {cardFailures.length > 0 ? <CardFailures failures={cardFailures} /> : null}
 
       {order.fulfillment_channel === "shipping" ? (
         <OrderCargoInfoForm
@@ -705,6 +711,31 @@ function DeliveryAddress({ order }: { order: Order }) {
           işaretlenir.
         </p>
       )}
+    </section>
+  );
+}
+
+/**
+ * Card attempts PayTR reported as failed. Nothing was collected, so these
+ * stay out of the payments ledger above, but they are why a card order sits
+ * unpaid — and the cue to call the customer or send havale details.
+ */
+function CardFailures({ failures }: { failures: CardPaymentFailure[] }) {
+  return (
+    <section className={SECTION_CARD}>
+      <h3 className={SECTION_TITLE}>Başarısız kart denemeleri</h3>
+      <ul className="space-y-2">
+        {failures.map((failure, index) => (
+          <li key={index} className="flex items-start gap-3 text-sm">
+            <span className="font-mono text-xs text-muted-foreground">
+              {formatDateTime(failure.at)}
+            </span>
+            <p className="flex-1 text-destructive">
+              {failure.reason ?? "Sebep bildirilmedi."}
+            </p>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

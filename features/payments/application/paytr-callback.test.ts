@@ -38,8 +38,15 @@ vi.mock("@/shared/audit/log-audit", () => ({
 }));
 
 const recordCardPayment = vi.fn();
+const readFailedCardOrderSummary = vi.fn();
 vi.mock("@/features/payments/infrastructure/payment.repository", () => ({
   recordCardPayment: (...a: unknown[]) => recordCardPayment(...a),
+  readFailedCardOrderSummary: (...a: unknown[]) => readFailedCardOrderSummary(...a),
+}));
+
+const notifyAdminOfFailedCardPayment = vi.fn();
+vi.mock("@/features/admin-notifications/application/notify-admin-card-payment-failed", () => ({
+  notifyAdminOfFailedCardPayment: (...a: unknown[]) => notifyAdminOfFailedCardPayment(...a),
 }));
 
 const sendOrderConfirmationEmail = vi.fn();
@@ -97,6 +104,16 @@ beforeEach(() => {
   sendOrderConfirmationEmail.mockResolvedValue("sent");
   reportPurchaseToMeta.mockResolvedValue("sent");
   confirmPaidCargoOrder.mockResolvedValue("confirmed");
+  readFailedCardOrderSummary.mockResolvedValue({
+    ok: true,
+    value: {
+      orderNumber: "ORD-2026-00500",
+      totalMinor: 24500,
+      status: "pending",
+      paymentStatus: "pending",
+      customerName: "Ayşe Yılmaz",
+    },
+  });
 });
 
 describe("handlePaytrCallback — verification", () => {
@@ -293,6 +310,61 @@ describe("handlePaytrCallback — failed payment", () => {
         after: expect.objectContaining({ failed_reason_msg: "Yetersiz bakiye" }),
       }),
     );
+  });
+
+  it("notifies the admin with the order and PayTR's reason", async () => {
+    await handlePaytrCallback({
+      ...signedPayload({ status: "failed" }),
+      failed_reason_code: "0",
+      failed_reason_msg: "Banka terminal hatası. Tekrar deneyin.",
+    });
+
+    expect(notifyAdminOfFailedCardPayment).toHaveBeenCalledWith({
+      orderId: ORDER_ID,
+      orderNumber: "ORD-2026-00500",
+      customerName: "Ayşe Yılmaz",
+      totalMinor: 24500,
+      reason: "Banka terminal hatası. Tekrar deneyin.",
+    });
+  });
+
+  // PayTR reports an abandoned session ~30 minutes after it started; by then
+  // the customer may have paid by another card or havale.
+  it.each([
+    ["already paid", { paymentStatus: "paid", status: "confirmed" }],
+    ["cancelled", { paymentStatus: "pending", status: "cancelled" }],
+  ])("stays quiet when the order is %s", async (_label, state) => {
+    readFailedCardOrderSummary.mockResolvedValue({
+      ok: true,
+      value: {
+        orderNumber: "ORD-2026-00500",
+        totalMinor: 24500,
+        customerName: "Ayşe Yılmaz",
+        ...state,
+      },
+    });
+
+    const result = await handlePaytrCallback(signedPayload({ status: "failed" }));
+
+    expect(result).toEqual({ ok: true });
+    expect(notifyAdminOfFailedCardPayment).not.toHaveBeenCalled();
+  });
+
+  it("still acknowledges PayTR when notifying the admin throws", async () => {
+    notifyAdminOfFailedCardPayment.mockRejectedValue(new Error("boom"));
+
+    const result = await handlePaytrCallback(signedPayload({ status: "failed" }));
+
+    expect(result).toEqual({ ok: true });
+  });
+
+  it("still acknowledges PayTR when the order can't be read", async () => {
+    readFailedCardOrderSummary.mockResolvedValue({ ok: false, error: { code: "X" } });
+
+    const result = await handlePaytrCallback(signedPayload({ status: "failed" }));
+
+    expect(result).toEqual({ ok: true });
+    expect(notifyAdminOfFailedCardPayment).not.toHaveBeenCalled();
   });
 });
 

@@ -71,6 +71,7 @@ export function OrderDetailLoader({
       customerName={customerName}
       events={state.detail.events}
       payments={state.detail.payments}
+      cardFailures={state.detail.cardFailures}
       gifts={state.detail.gifts}
       customerPrices={state.detail.customerPrices}
       paymentReminder={state.detail.paymentReminder}
