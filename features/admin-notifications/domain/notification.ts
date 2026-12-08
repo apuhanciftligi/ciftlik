@@ -1,12 +1,17 @@
 /**
- * Admin notification feed (panel bell icon). Three event types: a new order
- * landing (any channel), a customer's recurring-order approval request, and a
- * reminder coming due (written by the database itself — see
+ * Admin notification feed (panel bell icon). Four event types: a new order
+ * landing (any channel), a card payment PayTR reported as failed, a customer's
+ * recurring-order approval request, and a reminder coming due (written by the database itself — see
  * materialize_due_reminder_notifications in
  * supabase/migrations/20261010221830_takvim_ve_animsaticilar.sql).
  */
 
-export const NOTIFICATION_TYPES = ["order_created", "recurring_request", "reminder_due"] as const;
+export const NOTIFICATION_TYPES = [
+  "order_created",
+  "card_payment_failed",
+  "recurring_request",
+  "reminder_due",
+] as const;
 export type NotificationType = (typeof NOTIFICATION_TYPES)[number];
 
 export interface AdminNotification {

@@ -1,12 +1,18 @@
 import "server-only";
 
+import { z } from "zod";
+
 import { ExternalApiError } from "@/shared/errors/app-error";
 import { logger } from "@/shared/logger";
 import { err, ok, type Result } from "@/shared/result";
 import { createSupabaseServerClient } from "@/shared/supabase/server";
 
 import type { OrderStatus, PaymentMethod, PaymentStatus } from "@/features/orders/domain/order";
-import type { OrderPayment, PaymentChannel } from "@/features/orders/domain/payment";
+import type {
+  CardPaymentFailure,
+  OrderPayment,
+  PaymentChannel,
+} from "@/features/orders/domain/payment";
 import type { PaymentReminderCandidate } from "@/features/orders/domain/payment-reminder";
 
 // `order_payments` isn't in the generated Database type yet — these use the
@@ -50,6 +56,55 @@ export async function listPaymentsForOrder(
     return err(new ExternalApiError({ message: error.message, cause: error }));
   }
   return ok(((data ?? []) as PaymentRow[]).map(rowToPayment));
+}
+
+/** Most recent first; an order with more failed attempts than this is
+ *  already a phone call, not a list to read. */
+const CARD_FAILURE_LIMIT = 10;
+
+const cardFailureRowSchema = z.object({
+  created_at: z.string(),
+  after: z
+    .object({ failed_reason_msg: z.string().nullable().optional() })
+    .catchall(z.unknown())
+    .nullable(),
+});
+
+/**
+ * Failed PayTR attempts for one order, read from the audit rows the webhook
+ * writes (action `payment.card_failed`). SSR client: audit_log's RLS is
+ * admin-only, so a non-admin gets nothing. Served by audit_log_entity_idx
+ * (entity_type, entity_id, created_at desc).
+ */
+export async function listCardPaymentFailures(
+  orderId: string,
+): Promise<Result<CardPaymentFailure[], ExternalApiError>> {
+  const supabase = await createSupabaseServerClient();
+  const { data, error } = await supabase
+    .from("audit_log")
+    .select("created_at, after")
+    .eq("entity_type", "order")
+    .eq("entity_id", orderId)
+    .eq("action", "payment.card_failed")
+    .order("created_at", { ascending: false })
+    .limit(CARD_FAILURE_LIMIT);
+  if (error) {
+    logger.error({ orderId, code: error.code }, "list_card_failures_failed");
+    return err(new ExternalApiError({ message: error.message, cause: error }));
+  }
+  const parsed = z.array(cardFailureRowSchema).safeParse(data ?? []);
+  if (!parsed.success) {
+    logger.error({ orderId }, "list_card_failures_unparsable");
+    return err(
+      new ExternalApiError({ message: "Kart denemeleri okunamadı.", cause: parsed.error }),
+    );
+  }
+  return ok(
+    parsed.data.map((row) => ({
+      at: new Date(row.created_at),
+      reason: row.after?.failed_reason_msg ?? null,
+    })),
+  );
 }
 
 export interface InsertPaymentInput {

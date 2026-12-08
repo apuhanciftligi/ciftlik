@@ -26,6 +26,17 @@ export interface OrderPayment {
 }
 
 /**
+ * A card payment PayTR reported as failed for this order (from the
+ * `payment.card_failed` audit rows the webhook writes). Not part of the
+ * ledger — nothing was collected — but the admin needs to see it to follow up.
+ */
+export interface CardPaymentFailure {
+  readonly at: Date;
+  /** PayTR's `failed_reason_msg` (Turkish); null when PayTR sent none. */
+  readonly reason: string | null;
+}
+
+/**
  * Derive the payment status from the order total and the amount paid so far.
  * Single source of truth shared with the SQL `recompute_order_payment`.
  *

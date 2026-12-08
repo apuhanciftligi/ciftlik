@@ -22,9 +22,14 @@
  */
 import { headers } from "next/headers";
 
-import { createPaytrPaymentSession, isPaytrEnabled } from "@/features/payments/application/paytr";
+import {
+  createPaytrPaymentSession,
+  isPaytrEnabled,
+  verifyPaytrReturnToken,
+} from "@/features/payments/application/paytr";
 import { lookupGuestOrder } from "@/features/storefront/application/lookup-guest-order";
 import { getOrderConfirmationSnapshot } from "@/features/storefront/infrastructure/order-confirmation.repository";
+import { readOrderForCardRetry } from "@/features/storefront/infrastructure/order-payment-state.repository";
 import { logger } from "@/shared/logger";
 import { createSupabaseServerClient } from "@/shared/supabase/server";
 import { normalizeTRPhone } from "@/shared/utils/phone";
@@ -50,15 +55,21 @@ export async function resumeCardPaymentAction(
     };
   }
 
-  // Two ways to prove this order is yours, because guests have no session:
+  // Three ways to prove this order is yours, because guests have no session:
   //
-  //   signed in — match the order against the caller's own customer row;
-  //   guest     — match the order number against the phone recorded ON it.
+  //   signed in    — match the order against the caller's own customer row;
+  //   return token — the `t` we put on the PayTR ok/fail URLs, an HMAC of this
+  //                  exact order number under the merchant secrets
+  //                  (signOrderReturnToken). Only the browser we sent to PayTR
+  //                  holds it, so it is what lets a guest retry with another
+  //                  card in one click from /odeme/basarisiz;
+  //   guest phone  — match the order number against the phone recorded ON it.
   //
-  // Neither trusts the order number alone: numbers are sequential, and the admin
+  // None trusts the order number alone: numbers are sequential, and the admin
   // RLS policy has no row filter, so an unscoped lookup would resolve somebody
   // else's order.
   const guestPhone = formData.get("phone");
+  const returnToken = formData.get("return_token");
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
@@ -104,6 +115,30 @@ export async function resumeCardPaymentAction(
     orderId = order.id;
     orderTotalMinor = order.total_minor;
     ownerPhone = customer.phone;
+  } else if (
+    typeof returnToken === "string" &&
+    returnToken !== "" &&
+    verifyPaytrReturnToken(orderNumber, returnToken)
+  ) {
+    const found = await readOrderForCardRetry(orderNumber);
+    if (!found.ok) {
+      logger.error({ code: found.error.code }, "resume_payment_token_lookup_failed");
+      return { status: "error", message: "Sipariş okunamadı, tekrar deneyin." };
+    }
+    if (!found.value) return { status: "error", message: "Sipariş bulunamadı." };
+    if (found.value.paymentStatus === "paid") {
+      return { status: "error", message: "Bu sipariş zaten ödenmiş." };
+    }
+    if (found.value.status === "cancelled") {
+      return { status: "error", message: "Bu sipariş iptal edilmiş." };
+    }
+    if (found.value.totalMinor === null) {
+      logger.error({ orderNumber }, "resume_payment_order_has_no_total");
+      return { status: "error", message: "Sipariş tutarı okunamadı, bize yazın." };
+    }
+    orderId = found.value.orderId;
+    orderTotalMinor = found.value.totalMinor;
+    ownerPhone = found.value.ownerPhone;
   } else {
     if (typeof guestPhone !== "string" || guestPhone.trim() === "") {
       return {

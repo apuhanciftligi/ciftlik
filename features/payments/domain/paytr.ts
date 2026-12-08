@@ -190,7 +190,10 @@ export function orderIdFromMerchantOid(merchantOid: string): string | null {
  *
  * This token closes that: only a URL we handed to PayTR carries a valid one, so
  * the guest read is authorized by possession of the return URL rather than by
- * the order number. Keyed by the merchant secrets — they exist exactly when
+ * the order number. The same token rides on `merchant_fail_url`, where it
+ * authorizes one more thing: starting a new card payment for that SAME order
+ * (resume-card-payment.ts), so a guest whose card was declined can retry with
+ * another card without re-entering anything. Keyed by the merchant secrets — they exist exactly when
  * card payments do, so no new secret has to be provisioned.
  *
  * Deliberately NOT an expiring token: PayTR's own `timeout_limit` bounds the

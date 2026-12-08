@@ -17,7 +17,11 @@ import { z } from "zod";
 
 import { assertAdmin } from "@/features/auth/application/assert-admin";
 import { loadCustomerProductPriceMap } from "@/features/customers/application/customer-prices";
-import { getOrderById, getOrderEvents } from "@/features/orders/application/get-order";
+import {
+  getCardPaymentFailures,
+  getOrderById,
+  getOrderEvents,
+} from "@/features/orders/application/get-order";
 import { getOrderGifts } from "@/features/orders/application/get-order-gifts";
 import {
   getPaymentReminder,
@@ -29,7 +33,7 @@ import { err, ok, type Result } from "@/shared/result";
 
 import type { Order, OrderStatusEvent } from "@/features/orders/domain/order";
 import type { OrderGiftItem } from "@/features/orders/domain/order-gift";
-import type { OrderPayment } from "@/features/orders/domain/payment";
+import type { CardPaymentFailure, OrderPayment } from "@/features/orders/domain/payment";
 
 const idSchema = z.string().uuid();
 
@@ -37,6 +41,8 @@ export interface OrderDetail {
   readonly order: Order;
   readonly events: OrderStatusEvent[];
   readonly payments: OrderPayment[];
+  /** PayTR attempts that failed, newest first. */
+  readonly cardFailures: CardPaymentFailure[];
   readonly gifts: OrderGiftItem[];
   /** product_key → the customer's saved special price (kuruş). The edit form
    *  pre-fills its "Özel fiyat" fields from these; without them saving would
@@ -58,12 +64,14 @@ export async function getOrderDetailAction(
   }
   const orderId = parsed.data;
 
-  const [orderResult, eventsResult, paymentsResult, giftsResult] = await Promise.all([
-    getOrderById(orderId),
-    getOrderEvents(orderId),
-    listPaymentsForOrder(orderId),
-    getOrderGifts(orderId),
-  ]);
+  const [orderResult, eventsResult, paymentsResult, giftsResult, cardFailuresResult] =
+    await Promise.all([
+      getOrderById(orderId),
+      getOrderEvents(orderId),
+      listPaymentsForOrder(orderId),
+      getOrderGifts(orderId),
+      getCardPaymentFailures(orderId),
+    ]);
   if (!orderResult.ok) return err(orderResult.error);
 
   // Need the order's customer, hence the second (server-side) step.
@@ -78,6 +86,7 @@ export async function getOrderDetailAction(
     order: orderResult.value,
     events: eventsResult.ok ? eventsResult.value : [],
     payments: paymentsResult.ok ? paymentsResult.value : [],
+    cardFailures: cardFailuresResult.ok ? cardFailuresResult.value : [],
     gifts: giftsResult.ok ? giftsResult.value : [],
     customerPrices: Object.fromEntries(priceMap),
     paymentReminder,
