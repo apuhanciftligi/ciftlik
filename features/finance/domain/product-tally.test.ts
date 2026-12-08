@@ -8,9 +8,11 @@ import {
   buildMonthlyProductTally,
   monthRangeDays,
   buildProductTallyRows,
-  groupGiftedByUnit,
-  groupSoldByUnit,
+  formatTallyQuantity,
+  groupTallyBySoldUnit,
   parsePiecesPerUnit,
+  piecesFor,
+  sumGiftedByUnit,
   type ProductTallyRow,
 } from "@/features/finance/domain/product-tally";
 
@@ -76,53 +78,100 @@ const row = (
   gifted: ProductTallyRow["gifted"] = [],
 ): ProductTallyRow => ({ product_key, display_name, sold, gifted });
 
-describe("groupSoldByUnit", () => {
-  it("returns nothing for rows with no sold quantity", () => {
-    expect(groupSoldByUnit([row("a", "A", null)])).toEqual([]);
+describe("groupTallyBySoldUnit", () => {
+  it("returns nothing for no rows", () => {
+    expect(groupTallyBySoldUnit([])).toEqual([]);
   });
 
-  it("never mixes two units in one group", () => {
-    const groups = groupSoldByUnit([
+  it("never mixes two sold units in one group", () => {
+    const groups = groupTallyBySoldUnit([
       row("cheese", "Peynir", { unit_label: "kg", quantity: 9 }),
       row("eggs", "Yumurta", { unit_label: "adet", quantity: 480 }),
     ]);
-    expect(groups).toHaveLength(2);
     expect(groups.map((g) => g.unit_label).sort()).toEqual(["adet", "kg"]);
   });
 
-  it("ranks rows within a group by quantity, descending", () => {
-    const groups = groupSoldByUnit([
+  it("ranks rows by sold quantity, largest first, and keeps the largest as the bar scale", () => {
+    const [group] = groupTallyBySoldUnit([
       row("a", "Az Satan", { unit_label: "kg", quantity: 3 }),
       row("b", "Çok Satan", { unit_label: "kg", quantity: 30 }),
     ]);
-    expect(groups[0]?.rows.map((r) => r.display_name)).toEqual(["Çok Satan", "Az Satan"]);
+    expect(group?.rows.map((r) => r.display_name)).toEqual(["Çok Satan", "Az Satan"]);
+    expect(group?.maxQuantity).toBe(30);
   });
 
-  it("ignores gifted quantities entirely", () => {
-    const groups = groupSoldByUnit([
-      row("a", "A", { unit_label: "kg", quantity: 5 }, [{ unit_label: "gr", quantity: 9999 }]),
+  it("puts the unit with the most products first", () => {
+    const groups = groupTallyBySoldUnit([
+      row("milk", "Süt", { unit_label: "litre", quantity: 30 }),
+      row("a", "Kayısı", { unit_label: "kg", quantity: 9 }),
+      row("b", "Dut", { unit_label: "kg", quantity: 7 }),
     ]);
-    expect(groups).toEqual([{ unit_label: "kg", rows: [{ product_key: "a", display_name: "A", quantity: 5 }] }]);
+    expect(groups.map((g) => g.unit_label)).toEqual(["kg", "litre"]);
+  });
+
+  it("keeps a product's gifts on its row, even in another unit", () => {
+    const [group] = groupTallyBySoldUnit([
+      row("p", "Pekmez", { unit_label: "Kavanoz", quantity: 54 }, [{ unit_label: "gr", quantity: 930 }]),
+    ]);
+    expect(group?.unit_label).toBe("Kavanoz");
+    expect(group?.rows[0]?.gifted).toEqual([{ unit_label: "gr", quantity: 930 }]);
+  });
+
+  it("puts gifted-only products in a last group of their own, by name", () => {
+    const groups = groupTallyBySoldUnit([
+      row("z", "Zeytin", null, [{ unit_label: "gr", quantity: 50 }]),
+      row("a", "Ayran", null, [{ unit_label: "adet", quantity: 1 }]),
+      row("k", "Kayısı", { unit_label: "kg", quantity: 2 }),
+    ]);
+    expect(groups.map((g) => g.unit_label)).toEqual(["kg", null]);
+    expect(groups[1]?.rows.map((r) => r.display_name)).toEqual(["Ayran", "Zeytin"]);
+  });
+
+  it("drops a row with neither a sale nor a gift", () => {
+    expect(groupTallyBySoldUnit([row("a", "A", null)])).toEqual([]);
   });
 });
 
-describe("groupGiftedByUnit", () => {
+describe("sumGiftedByUnit", () => {
   it("returns nothing when nothing was gifted", () => {
-    expect(groupGiftedByUnit([row("a", "A", { unit_label: "kg", quantity: 1 })])).toEqual([]);
+    expect(sumGiftedByUnit([row("a", "A", { unit_label: "kg", quantity: 1 })])).toEqual([]);
   });
 
-  it("puts one product's two gift units into two separate groups, not summed", () => {
-    const groups = groupGiftedByUnit([
-      row("peynir", "Peynir", null, [
-        { unit_label: "gr", quantity: 50 },
-        { unit_label: "adet", quantity: 1 },
+  it("sums gifts per unit across products, never across units", () => {
+    expect(
+      sumGiftedByUnit([
+        row("a", "Kayısı", null, [{ unit_label: "kg", quantity: 2 }]),
+        row("b", "Dut", null, [
+          { unit_label: "kg", quantity: 1.5 },
+          { unit_label: "gr", quantity: 930 },
+        ]),
       ]),
+    ).toEqual([
+      { unit_label: "gr", quantity: 930 },
+      { unit_label: "kg", quantity: 3.5 },
     ]);
-    expect(groups).toHaveLength(2);
-    const grGroup = groups.find((g) => g.unit_label === "gr");
-    const adetGroup = groups.find((g) => g.unit_label === "adet");
-    expect(grGroup?.rows).toEqual([{ product_key: "peynir", display_name: "Peynir", quantity: 50 }]);
-    expect(adetGroup?.rows).toEqual([{ product_key: "peynir", display_name: "Peynir", quantity: 1 }]);
+  });
+});
+
+describe("formatTallyQuantity", () => {
+  it("writes Turkish decimals and thousands", () => {
+    expect(formatTallyQuantity(177.5)).toBe("177,5");
+    expect(formatTallyQuantity(5512)).toBe("5.512");
+    expect(formatTallyQuantity(9)).toBe("9");
+  });
+
+  it("keeps at most two decimals", () => {
+    expect(formatTallyQuantity(1 / 3)).toBe("0,33");
+  });
+});
+
+describe("piecesFor", () => {
+  it("multiplies a package unit out to pieces", () => {
+    expect(piecesFor({ unit_label: "paket (15 adet)", quantity: 359 })).toBe(5385);
+  });
+
+  it("is null for a unit with no piece count", () => {
+    expect(piecesFor({ unit_label: "kg", quantity: 9 })).toBeNull();
   });
 });
 

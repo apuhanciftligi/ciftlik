@@ -82,6 +82,15 @@ export function urgencyFor(daysUntil: number): RecurringExpenseUrgency {
   return daysUntil <= 7 ? "soon" : "later";
 }
 
+/** Plain-language distance to the due day: "3 gün gecikti", "Bugün", "Yarın",
+ *  "5 gün kaldı". One wording for the Panel and Finans Özeti. */
+export function dueLabel(daysUntil: number): string {
+  if (daysUntil < 0) return `${-daysUntil} gün gecikti`;
+  if (daysUntil === 0) return "Bugün";
+  if (daysUntil === 1) return "Yarın";
+  return `${daysUntil} gün kaldı`;
+}
+
 interface BuildInput {
   readonly today: string;
   readonly templates: ReadonlyMap<string, TemplateInfo>;

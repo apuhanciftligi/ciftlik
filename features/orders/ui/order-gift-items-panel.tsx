@@ -4,7 +4,7 @@
  * Free-sample tracking on an order — see supabase/migrations/20260912120000
  * for why this exists: staff hand out 50-100gr gifts at packing time that
  * never showed up anywhere in the system. Adding one here is what feeds the
- * Finans → Ürün Çetelesi report (features/finance/ui/product-tally-table.tsx).
+ * Finans → Ürün Çetelesi report (features/finance/ui/product-tally-list.tsx).
  *
  * Deliberately its own small island (own local list state, own actions)
  * rather than folded into OrderDetailPanel's item-editing state: gifts have

@@ -1,13 +1,16 @@
 "use client";
 
-/** "Gider Dağılımı" — same horizontal-bar treatment as channel revenue, now
- *  with an "Ana Kategoriler | Detay" toggle (spec §18) so the owner can see
- *  both "Üretim Giderleri" as a whole and "Tavuk Yemi" specifically without
+/** "Gider dağılımı" — same bar treatment as the sales channels, with an
+ *  "Ana kategori | Detay" toggle (spec §18) so the owner can see both
+ *  "Üretim Giderleri" as a whole and "Tavuk Yemi" specifically without
  *  manually searching individual records. Local toggle state only — this
  *  doesn't need to survive a reload, unlike the period filter. */
+import { PieChart } from "lucide-react";
 import { useState } from "react";
 
 import { cn } from "@/lib/utils";
+import { formatShare } from "@/features/finance/domain/share";
+import { SectionCard, SectionEmpty, MeterBar } from "@/components/admin/section-card";
 import { formatTRY } from "@/shared/utils/money";
 
 import type { CategoryAmount, ParentCategoryAmount } from "@/features/finance/domain/expense-category";
@@ -17,6 +20,11 @@ interface ExpenseBreakdownBarsProps {
   byParent: readonly ParentCategoryAmount[];
   byCategory: readonly CategoryAmount[];
 }
+
+const VIEWS = [
+  { value: "parent", label: "Ana kategori" },
+  { value: "detail", label: "Detay" },
+] as const;
 
 export function ExpenseBreakdownBars({ byParent, byCategory }: ExpenseBreakdownBarsProps) {
   const [view, setView] = useState<"parent" | "detail">("parent");
@@ -29,54 +37,58 @@ export function ExpenseBreakdownBars({ byParent, byCategory }: ExpenseBreakdownB
           label: formatCategoryPath(r.categoryName, r.parentName),
           amountMinor: r.amountMinor,
         }));
+  const sorted = [...rows].sort((a, b) => b.amountMinor - a.amountMinor);
+  const totalMinor = rows.reduce((acc, r) => acc + Math.max(0, r.amountMinor), 0);
   const maxMinor = Math.max(1, ...rows.map((r) => r.amountMinor));
 
   return (
-    <div className="rounded-lg border bg-card p-4">
-      <div className="flex items-center justify-between">
-        <h3 className="text-sm font-semibold">Gider Dağılımı</h3>
-        <div className="flex rounded-md border p-0.5 text-xs">
-          <button
-            type="button"
-            onClick={() => setView("parent")}
-            className={cn(
-              "rounded px-2 py-1 transition-colors",
-              view === "parent" ? "bg-muted font-medium" : "text-muted-foreground",
-            )}
-          >
-            Ana Kategoriler
-          </button>
-          <button
-            type="button"
-            onClick={() => setView("detail")}
-            className={cn(
-              "rounded px-2 py-1 transition-colors",
-              view === "detail" ? "bg-muted font-medium" : "text-muted-foreground",
-            )}
-          >
-            Detay
-          </button>
+    <SectionCard
+      title="Gider dağılımı"
+      icon={PieChart}
+      description="Para nereye gitti"
+      action={
+        <div role="group" aria-label="Görünüm" className="flex rounded-lg bg-muted p-0.5">
+          {VIEWS.map((v) => (
+            <button
+              key={v.value}
+              type="button"
+              aria-pressed={view === v.value}
+              onClick={() => setView(v.value)}
+              className={cn(
+                "min-h-8 rounded-md px-2.5 text-xs font-medium transition-[background-color,color] duration-150 ease-(--admin-ease-out) outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                view === v.value
+                  ? "bg-card text-foreground shadow-(--admin-shadow-sm)"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {v.label}
+            </button>
+          ))}
         </div>
-      </div>
-      <div className="mt-4 space-y-3">
-        {rows.map((row) => (
-          <div key={row.key} className="space-y-1">
-            <div className="flex items-baseline justify-between text-sm">
-              <span className="text-muted-foreground">{row.label}</span>
-              <span className="font-medium tabular-nums">{formatTRY(row.amountMinor)}</span>
-            </div>
-            <div className="h-2 overflow-hidden rounded-full bg-muted">
-              <div
-                className="h-full rounded-full bg-amber-500"
-                style={{ width: `${Math.round((row.amountMinor / maxMinor) * 100)}%` }}
-              />
-            </div>
-          </div>
-        ))}
-        {rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Bu dönemde kayıtlı gider yok.</p>
-        ) : null}
-      </div>
-    </div>
+      }
+    >
+      {sorted.length === 0 ? (
+        <SectionEmpty>Bu dönemde kayıtlı gider yok.</SectionEmpty>
+      ) : (
+        <ul className="space-y-3.5">
+          {sorted.map((row) => (
+            <li key={row.key} className="space-y-1.5">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">
+                  {row.label}
+                </span>
+                <span className="shrink-0 text-sm whitespace-nowrap tabular-nums">
+                  <span className="mr-2 text-xs text-muted-foreground">
+                    {formatShare(row.amountMinor, totalMinor)}
+                  </span>
+                  <span className="font-semibold">{formatTRY(row.amountMinor)}</span>
+                </span>
+              </div>
+              <MeterBar fraction={row.amountMinor / maxMinor} tone="pending" />
+            </li>
+          ))}
+        </ul>
+      )}
+    </SectionCard>
   );
 }

@@ -3,24 +3,30 @@
  * seçilen dönem için. Period handling copies app/(admin)/finans/page.tsx
  * exactly (same query params, same FinancePeriodFilter) so switching
  * between Finans tabs keeps the same period selected.
+ *
+ * Wide screen: the product list and the selected product's orders side by
+ * side. Phone: the orders open under the list (the link jumps to them).
  */
 import {
   getFinanceDateRangeBounds,
   isFinanceDateRangePreset,
 } from "@/features/finance/application/date-range-presets";
 import { getProductTally } from "@/features/finance/application/get-product-tally";
+import { SectionError } from "@/components/admin/section-card";
 import { FinancePeriodFilter } from "@/features/finance/ui/finance-period-filter";
 import { getProductTallyOrders } from "@/features/finance/application/get-product-tally-orders";
 import {
   parsePageParam,
   parseProductOrdersKind,
 } from "@/features/finance/domain/product-tally-orders";
-import { ProductTallyCharts } from "@/features/finance/ui/product-tally-charts";
 import {
   PRODUCT_ORDERS_ANCHOR,
   ProductTallyOrdersPanel,
 } from "@/features/finance/ui/product-tally-orders-panel";
-import { ProductTallyTable } from "@/features/finance/ui/product-tally-table";
+import {
+  ProductTallyList,
+  ProductTallySummary,
+} from "@/features/finance/ui/product-tally-list";
 
 interface UrunCetelesiPageProps {
   searchParams: Promise<{
@@ -89,48 +95,52 @@ export default async function UrunCetelesiPage({ searchParams }: UrunCetelesiPag
   };
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-4 sm:space-y-5">
       <div>
         <h2 className="text-2xl font-semibold tracking-tight">Ürün Çetelesi</h2>
         <p className="text-sm text-muted-foreground">
-          Satılan ve elden çıkarılan (hediye) ürün toplamları.
+          Seçili dönemde hangi üründen ne kadar satıldı, ne kadar hediye edildi.
         </p>
       </div>
 
-      <FinancePeriodFilter />
+      <FinancePeriodFilter from={bounds.from} to={bounds.to} />
 
       {tallyResult.ok ? (
         <>
-          <ProductTallyCharts rows={tallyResult.value} />
-          <ProductTallyTable
-            rows={tallyResult.value}
-            selectedKey={selectedRow?.product_key}
-            hrefForProduct={(row) =>
-              hrefFor({ product: row.product_key, kind: null, orders_page: null })
-            }
-          />
-          {selectedRow && ordersResult ? (
-            ordersResult.ok ? (
-              <ProductTallyOrdersPanel
-                productName={selectedRow.display_name}
-                soldUnitLabel={selectedRow.sold?.unit_label ?? null}
-                kind={kind}
-                hasSold={hasSold}
-                hasGift={hasGift}
-                page={ordersResult.value}
-                hrefFor={hrefFor}
-              />
-            ) : (
-              <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-6 text-sm text-destructive">
-                {ordersResult.error.message}
+          {tallyResult.value.length > 0 ? <ProductTallySummary rows={tallyResult.value} /> : null}
+          <div className="grid items-start gap-3 sm:gap-4 lg:grid-cols-2">
+            <ProductTallyList
+              rows={tallyResult.value}
+              selectedKey={selectedRow?.product_key}
+              hrefForProduct={(row) =>
+                hrefFor({ product: row.product_key, kind: null, orders_page: null })
+              }
+            />
+            {selectedRow && ordersResult ? (
+              ordersResult.ok ? (
+                <ProductTallyOrdersPanel
+                  productName={selectedRow.display_name}
+                  soldUnitLabel={selectedRow.sold?.unit_label ?? null}
+                  kind={kind}
+                  hasSold={hasSold}
+                  hasGift={hasGift}
+                  page={ordersResult.value}
+                  hrefFor={hrefFor}
+                />
+              ) : (
+                <SectionError>{ordersResult.error.message}</SectionError>
+              )
+            ) : tallyResult.value.length > 0 ? (
+              // Wide screens only: on a phone this would just push the list down.
+              <div className="hidden rounded-2xl border border-dashed bg-muted/30 px-6 py-12 text-center text-sm text-muted-foreground lg:block">
+                Soldaki listeden bir ürün seçin; o ürünün satıldığı ve hediye edildiği
+                siparişler burada açılır.
               </div>
-            )
-          ) : null}
+            ) : null}
+          </div>
         </>
       ) : (
-        <div className="rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-6 text-sm text-destructive">
-          Ürün çetelesi yüklenemedi: {tallyResult.error.message}
-        </div>
+        <SectionError>Ürün çetelesi yüklenemedi: {tallyResult.error.message}</SectionError>
       )}
     </div>
   );

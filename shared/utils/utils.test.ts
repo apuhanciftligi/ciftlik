@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { endOfMonthYmd, formatDate, toIstanbulDateString } from "@/shared/utils/date";
+import { endOfMonthYmd, formatDate, formatShortMonth, toIstanbulDateString } from "@/shared/utils/date";
 import { formatTRY, parseOptionalTRYInput, parseTRYInput, sumMinor } from "@/shared/utils/money";
 import { formatTRPhone, isE164TR, normalizeTRPhone } from "@/shared/utils/phone";
 
@@ -91,5 +91,11 @@ describe("date", () => {
     expect(endOfMonthYmd("2026-02-10")).toBe("2026-02-28");
     expect(endOfMonthYmd("2028-02-10")).toBe("2028-02-29");
     expect(endOfMonthYmd("2026-12-15")).toBe("2026-12-31");
+  });
+
+  it("formatShortMonth gives the Istanbul month's short Turkish name", () => {
+    expect(formatShortMonth("2026-12-15T12:00:00+03:00")).toBe("Ara");
+    // 2026-09-30T22:00Z is already October 1st in Istanbul.
+    expect(formatShortMonth("2026-09-30T22:00:00Z")).toBe("Eki");
   });
 });
