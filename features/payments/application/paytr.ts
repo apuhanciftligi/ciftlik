@@ -160,17 +160,26 @@ export type CallbackOutcome = { ok: true } | { ok: false; reason: string };
  * blocks acknowledging PayTR.
  */
 async function notifyAdminOfCardFailure(orderId: string, reason: string | null): Promise<void> {
-  const summary = await readFailedCardOrderSummary(orderId);
-  if (!summary.ok || !summary.value) return;
-  const order = summary.value;
-  if (order.paymentStatus === "paid" || order.status === "cancelled") return;
-  await notifyAdminOfFailedCardPayment({
-    orderId,
-    orderNumber: order.orderNumber,
-    customerName: order.customerName,
-    totalMinor: order.totalMinor,
-    reason,
-  });
+  // A throw here would turn the webhook into a 4xx/5xx, PayTR would retry, and
+  // every retry would write another audit row. Catch, log, carry on.
+  try {
+    const summary = await readFailedCardOrderSummary(orderId);
+    if (!summary.ok || !summary.value) return;
+    const order = summary.value;
+    if (order.paymentStatus === "paid" || order.status === "cancelled") return;
+    await notifyAdminOfFailedCardPayment({
+      orderId,
+      orderNumber: order.orderNumber,
+      customerName: order.customerName,
+      totalMinor: order.totalMinor,
+      reason,
+    });
+  } catch (cause) {
+    logger.error(
+      { orderId, message: cause instanceof Error ? cause.message : "unknown" },
+      "paytr_card_failed_notify_threw",
+    );
+  }
 }
 
 /** Verify a PayTR result notification and update the order. */

@@ -7,6 +7,11 @@ import "server-only";
  * customer or send havale details while they still want the order — before
  * this, a declined card only left an audit_log row nobody read.
  *
+ * At most one UNREAD alert per order (a partial unique index enforces it), so
+ * a customer who tries three cards produces one bell row, not three; once the
+ * admin reads it, a later failure alerts again. Every attempt is still listed
+ * on the order's detail page.
+ *
  * Never throws and never returns a Result, same contract as
  * notifyAdminOfNewOrder: the webhook must still acknowledge PayTR.
  */
@@ -40,5 +45,8 @@ export async function notifyAdminOfFailedCardPayment(
     );
     return;
   }
+  // Already an unread alert for this order (several attempts can fail at
+  // once): the admin has the cue, so don't ring their phone again.
+  if (inserted.value === "duplicate") return;
   schedulePushDispatch();
 }

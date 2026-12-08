@@ -21,3 +21,13 @@ alter table notifications add constraint notifications_entity_matches_type check
   (type = 'recurring_request' and recurring_template_id is not null and order_id is null and reminder_id is null) or
   (type = 'reminder_due' and reminder_id is not null and order_id is null and recurring_template_id is null)
 );
+
+-- Bir sipariş için en fazla BİR okunmamış kart hatası bildirimi. Müşteri birkaç
+-- kart denerse PayTR her deneme için ayrı "başarısız" bildirimi gönderir; canlıda
+-- aynı siparişe ait iki bildirim aynı saniyede geldi. Uygulamada "önce bak sonra
+-- yaz" bu yarışı kaçırır, bu index kaçırmaz: ikinci insert 23505 alır ve kod onu
+-- "zaten bildirildi" sayar. Admin okuyunca yeni bir hata tekrar bildirilir.
+-- Tabloda bu türden hiç satır yok, yani index oluşturma mevcut veriyle çakışamaz.
+create unique index notifications_card_failed_unread_uniq
+  on notifications (order_id)
+  where type = 'card_payment_failed' and read_at is null;

@@ -57,12 +57,12 @@ export async function resumeCardPaymentAction(
 
   // Three ways to prove this order is yours, because guests have no session:
   //
-  //   signed in    — match the order against the caller's own customer row;
   //   return token — the `t` we put on the PayTR ok/fail URLs, an HMAC of this
   //                  exact order number under the merchant secrets
   //                  (signOrderReturnToken). Only the browser we sent to PayTR
   //                  holds it, so it is what lets a guest retry with another
   //                  card in one click from /odeme/basarisiz;
+  //   signed in    — match the order against the caller's own customer row;
   //   guest phone  — match the order number against the phone recorded ON it.
   //
   // None trusts the order number alone: numbers are sequential, and the admin
@@ -70,6 +70,15 @@ export async function resumeCardPaymentAction(
   // else's order.
   const guestPhone = formData.get("phone");
   const returnToken = formData.get("return_token");
+  // Checked FIRST, before the session: only /odeme/basarisiz posts a token, and
+  // it authorizes exactly this order number — so a customer who is signed in
+  // as someone else (or whose session points at another customer row) can
+  // still retry the order they just tried to pay. Other callers send no token
+  // and keep the session/phone paths unchanged.
+  const tokenAuthorizes =
+    typeof returnToken === "string" &&
+    returnToken !== "" &&
+    verifyPaytrReturnToken(orderNumber, returnToken);
   const supabase = await createSupabaseServerClient();
   const {
     data: { user },
@@ -79,7 +88,27 @@ export async function resumeCardPaymentAction(
   let orderTotalMinor: number;
   let ownerPhone: string | null = null;
 
-  if (user) {
+  if (tokenAuthorizes) {
+    const found = await readOrderForCardRetry(orderNumber);
+    if (!found.ok) {
+      logger.error({ code: found.error.code }, "resume_payment_token_lookup_failed");
+      return { status: "error", message: "Sipariş okunamadı, tekrar deneyin." };
+    }
+    if (!found.value) return { status: "error", message: "Sipariş bulunamadı." };
+    if (found.value.paymentStatus === "paid") {
+      return { status: "error", message: "Bu sipariş zaten ödenmiş." };
+    }
+    if (found.value.status === "cancelled") {
+      return { status: "error", message: "Bu sipariş iptal edilmiş." };
+    }
+    if (found.value.totalMinor === null) {
+      logger.error({ orderNumber }, "resume_payment_order_has_no_total");
+      return { status: "error", message: "Sipariş tutarı okunamadı, bize yazın." };
+    }
+    orderId = found.value.orderId;
+    orderTotalMinor = found.value.totalMinor;
+    ownerPhone = found.value.ownerPhone;
+  } else if (user) {
     const { data: customer } = await supabase
       .from("customers")
       .select("id,phone")
@@ -115,30 +144,6 @@ export async function resumeCardPaymentAction(
     orderId = order.id;
     orderTotalMinor = order.total_minor;
     ownerPhone = customer.phone;
-  } else if (
-    typeof returnToken === "string" &&
-    returnToken !== "" &&
-    verifyPaytrReturnToken(orderNumber, returnToken)
-  ) {
-    const found = await readOrderForCardRetry(orderNumber);
-    if (!found.ok) {
-      logger.error({ code: found.error.code }, "resume_payment_token_lookup_failed");
-      return { status: "error", message: "Sipariş okunamadı, tekrar deneyin." };
-    }
-    if (!found.value) return { status: "error", message: "Sipariş bulunamadı." };
-    if (found.value.paymentStatus === "paid") {
-      return { status: "error", message: "Bu sipariş zaten ödenmiş." };
-    }
-    if (found.value.status === "cancelled") {
-      return { status: "error", message: "Bu sipariş iptal edilmiş." };
-    }
-    if (found.value.totalMinor === null) {
-      logger.error({ orderNumber }, "resume_payment_order_has_no_total");
-      return { status: "error", message: "Sipariş tutarı okunamadı, bize yazın." };
-    }
-    orderId = found.value.orderId;
-    orderTotalMinor = found.value.totalMinor;
-    ownerPhone = found.value.ownerPhone;
   } else {
     if (typeof guestPhone !== "string" || guestPhone.trim() === "") {
       return {
@@ -164,7 +169,7 @@ export async function resumeCardPaymentAction(
   }
 
   // Reads through the service-role client, so authorization MUST already be
-  // established — it is, by one of the two branches above. Reusing the
+  // established — it is, by one of the three branches above. Reusing the
   // confirmation snapshot keeps the PayTR basket identical to the one the
   // receipt e-mail describes.
   const snapshot = await getOrderConfirmationSnapshot(orderId);

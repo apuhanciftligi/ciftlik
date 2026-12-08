@@ -22,9 +22,13 @@ export const metadata: Metadata = {
 export default async function PaymentFailedPage({
   searchParams,
 }: {
-  searchParams: Promise<{ no?: string; t?: string }>;
+  searchParams: Promise<{ no?: string | string[]; t?: string | string[] }>;
 }) {
-  const { no, t } = await searchParams;
+  const params = await searchParams;
+  // A repeated query key arrives as an array; treat anything but one plain
+  // string as absent rather than passing it on.
+  const no = typeof params.no === "string" && params.no !== "" ? params.no : undefined;
+  const t = typeof params.t === "string" && params.t !== "" ? params.t : undefined;
   // `t` is the signed return token PayTR hands back on the fail URL. With it a
   // guest can retry THIS order in one click; without it (a URL from before the
   // token was added, or typed by hand) the order is still reachable through

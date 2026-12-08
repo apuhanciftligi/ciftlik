@@ -350,6 +350,14 @@ describe("handlePaytrCallback — failed payment", () => {
     expect(notifyAdminOfFailedCardPayment).not.toHaveBeenCalled();
   });
 
+  it("still acknowledges PayTR when notifying the admin throws", async () => {
+    notifyAdminOfFailedCardPayment.mockRejectedValue(new Error("boom"));
+
+    const result = await handlePaytrCallback(signedPayload({ status: "failed" }));
+
+    expect(result).toEqual({ ok: true });
+  });
+
   it("still acknowledges PayTR when the order can't be read", async () => {
     readFailedCardOrderSummary.mockResolvedValue({ ok: false, error: { code: "X" } });
 
