@@ -96,3 +96,54 @@ export function cartLineCount(lines: readonly CartLine[]): number {
 export function cartSubtotalMinor(lineTotalsMinor: readonly number[]): number {
   return lineTotalsMinor.reduce((acc, n) => acc + n, 0);
 }
+
+/** One line of a past order, as "Siparişi tekrarla" needs it. */
+export interface ReorderItem {
+  readonly product_key: string;
+  readonly quantity: number;
+  readonly display_name: string;
+}
+
+/** The live catalog's quantity rules for a product the shop still sells. */
+export interface ReorderProductRule {
+  readonly min_qty: number;
+  readonly step: number;
+}
+
+export interface ReorderPlan {
+  /** Lines to add to the basket, quantities legal under today's rules. */
+  readonly lines: readonly CartLine[];
+  /** Names of past lines the shop no longer sells — told to the customer
+   *  instead of silently dropping them. */
+  readonly skipped: readonly string[];
+}
+
+/**
+ * Turn a past order's lines into basket lines. Only products still in the
+ * live catalog are re-added (the cart prunes anything else on the next
+ * render, so adding it would be a phantom line). A product whose step or
+ * minimum changed since the order is snapped to the nearest legal amount.
+ * Repeated product keys are merged.
+ */
+export function planReorder(
+  items: readonly ReorderItem[],
+  catalog: ReadonlyMap<string, ReorderProductRule>,
+): ReorderPlan {
+  const totals = new Map<string, { quantity: number; rule: ReorderProductRule }>();
+  const skipped: string[] = [];
+  for (const item of items) {
+    const rule = catalog.get(item.product_key);
+    if (!rule) {
+      if (!skipped.includes(item.display_name)) skipped.push(item.display_name);
+      continue;
+    }
+    const prior = totals.get(item.product_key)?.quantity ?? 0;
+    totals.set(item.product_key, { quantity: prior + item.quantity, rule });
+  }
+  const lines = [...totals].map(([product_key, { quantity, rule }]) => {
+    let snapped = clampQuantity(Math.min(quantity, MAX_LINE_QUANTITY), rule.min_qty, rule.step);
+    while (snapped > MAX_LINE_QUANTITY) snapped = round2(snapped - rule.step);
+    return { product_key, quantity: snapped };
+  });
+  return { lines, skipped };
+}

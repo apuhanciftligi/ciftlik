@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { customerSignOutAction } from "@/features/storefront/application/customer-auth";
 import { ensureCustomerProfile } from "@/features/storefront/application/ensure-customer-profile";
 import { getMyAccount } from "@/features/storefront/application/get-account";
+import { getStorefrontCatalog } from "@/features/storefront/application/get-catalog";
 import {
   isAwaitingCardConfirmation,
   isAwaitingPayment,
@@ -14,6 +15,7 @@ import { formatDeliveryDateLabel } from "@/features/storefront/domain/delivery-w
 import { AccountAddresses } from "@/features/storefront/ui/account-addresses";
 import { AccountProfileForm } from "@/features/storefront/ui/account-profile-form";
 import { OrderStatusRefresher } from "@/features/storefront/ui/order-status-refresher";
+import { ReorderButton } from "@/features/storefront/ui/reorder-button";
 import { ResumePaymentButton } from "@/features/storefront/ui/resume-payment-button";
 import { env } from "@/shared/env";
 import { formatTRY } from "@/shared/utils/money";
@@ -39,6 +41,19 @@ export default async function AccountPage() {
   await ensureCustomerProfile();
   const account = await getMyAccount();
   if (!account) redirect("/giris");
+
+  // Quantity rules of what the shop sells today, for "Siparişi tekrarla".
+  // `getStorefrontCatalog` is request-cached and the shop layout already
+  // loaded it, so this costs no extra query. On a failed load the map is
+  // empty and the button says the products are not on sale rather than
+  // adding lines the basket would prune.
+  const catalogResult = await getStorefrontCatalog();
+  const reorderCatalog = Object.fromEntries(
+    (catalogResult.ok ? catalogResult.value : []).map((p) => [
+      p.key,
+      { min_qty: p.min_qty, step: p.step },
+    ]),
+  );
 
   // Card payments are booked by a webhook that lands AFTER this page renders,
   // and nothing else on the storefront re-reads the order. Poll while any card
@@ -155,6 +170,27 @@ export default async function AccountPage() {
                         </a>
                       </>
                     ) : null}
+                  </div>
+                ) : null}
+                {order.items.length > 0 ? (
+                  <div className="w-full border-t border-border pt-3">
+                    <p className="mb-2 text-base font-bold">Ürünler</p>
+                    <ul className="flex min-w-0 flex-col gap-2 text-base">
+                      {order.items.map((item, index) => (
+                        <li key={index} className="flex items-start justify-between gap-4">
+                          <span className="text-muted-foreground">
+                            {item.quantity.toLocaleString("tr-TR", { maximumFractionDigits: 2 })}
+                            {item.unit_label ? ` ${item.unit_label}` : ""} · {item.display_name}
+                          </span>
+                          <span className="shrink-0 shop-money">
+                            {formatTRY(item.line_total_minor)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="mt-3">
+                      <ReorderButton items={order.items} catalog={reorderCatalog} />
+                    </div>
                   </div>
                 ) : null}
                 {/* Hidden while the callback may still be in flight: offering
