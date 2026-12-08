@@ -10,6 +10,8 @@ import "server-only";
  * address (`orders.address_id`), so an account can keep "Ev" and "İş" and choose
  * per order.
  */
+import { z } from "zod";
+
 import { listMyAddresses, type SavedAddress } from "@/features/storefront/application/list-addresses";
 import { logger } from "@/shared/logger";
 import { createSupabaseServerClient } from "@/shared/supabase/server";
@@ -22,6 +24,17 @@ export interface AccountProfile {
 }
 
 export type AccountAddress = SavedAddress;
+
+/** One purchased line. Name/unit come from `order_items.product_snapshot`
+ *  (frozen at order time), so a later rename or archive never blanks it;
+ *  `product_key` is what "Siparişi tekrarla" puts back in the basket. */
+export interface AccountOrderItem {
+  product_key: string;
+  display_name: string;
+  unit_label: string;
+  quantity: number;
+  line_total_minor: number;
+}
 
 export interface AccountOrder {
   order_number: string;
@@ -40,6 +53,7 @@ export interface AccountOrder {
   cargo_carrier: string | null;
   cargo_tracking_number: string | null;
   cargo_tracking_url: string | null;
+  items: AccountOrderItem[];
 }
 
 export interface CustomerAccount {
@@ -83,7 +97,9 @@ export async function getMyAccount(): Promise<CustomerAccount | null> {
       await (supabase as any)
         .from("orders")
         .select(
-          "order_number,scheduled_for,status,payment_status,payment_method,total_minor,created_at,fulfillment_channel,cargo_carrier,cargo_tracking_number,cargo_tracking_url",
+          // Items ride in the same request (PostgREST embed, no N+1); the
+          // `order_items_self_select` policy limits them to this customer.
+          "order_number,scheduled_for,status,payment_status,payment_method,total_minor,created_at,fulfillment_channel,cargo_carrier,cargo_tracking_number,cargo_tracking_url,order_items(product_key,quantity,line_total_minor,product_snapshot,created_at)",
         )
         .eq("customer_id", cust.id)
         .order("created_at", { ascending: false })
@@ -130,6 +146,41 @@ export async function getMyAccount(): Promise<CustomerAccount | null> {
         typeof o.cargo_tracking_number === "string" ? o.cargo_tracking_number : null,
       cargo_tracking_url:
         typeof o.cargo_tracking_url === "string" ? o.cargo_tracking_url : null,
+      items: parseOrderItems(o.order_items),
     })),
   };
+}
+
+const orderItemRowSchema = z.object({
+  product_key: z.string(),
+  quantity: z.coerce.number().positive(),
+  line_total_minor: z.coerce.number(),
+  product_snapshot: z
+    .object({
+      display_name: z.string().optional(),
+      unit_label: z.string().optional(),
+    })
+    .passthrough()
+    .nullable(),
+  created_at: z.string(),
+});
+
+/** Rows that fail to parse are dropped (and logged) rather than failing the
+ *  whole account page; lines keep the order they were placed in. */
+function parseOrderItems(value: unknown): AccountOrderItem[] {
+  if (!Array.isArray(value)) return [];
+  const rows: Array<z.infer<typeof orderItemRowSchema>> = [];
+  for (const raw of value) {
+    const parsed = orderItemRowSchema.safeParse(raw);
+    if (parsed.success) rows.push(parsed.data);
+    else logger.warn({ issues: parsed.error.issues.length }, "account_order_item_parse_failed");
+  }
+  rows.sort((a, b) => a.created_at.localeCompare(b.created_at));
+  return rows.map((row) => ({
+    product_key: row.product_key,
+    display_name: row.product_snapshot?.display_name ?? row.product_key,
+    unit_label: row.product_snapshot?.unit_label ?? "",
+    quantity: row.quantity,
+    line_total_minor: row.line_total_minor,
+  }));
 }

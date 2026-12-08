@@ -9,6 +9,7 @@ import {
   isMultipleOfStep,
   isValidQuantity,
   MAX_LINE_QUANTITY,
+  planReorder,
   quantityFromInput,
 } from "@/features/storefront/domain/cart";
 
@@ -110,5 +111,65 @@ describe("quantityFromInput", () => {
     expect(quantityFromInput("10000", 0.5, 0.5)).toBe(MAX_LINE_QUANTITY);
     const q = quantityFromInput("5000", 2, 2);
     expect(q).toBe(998);
+  });
+});
+
+describe("planReorder", () => {
+  const catalog = new Map([
+    ["yumurta-30", { min_qty: 1, step: 1 }],
+    ["peynir", { min_qty: 0.5, step: 0.5 }],
+  ]);
+
+  it("re-adds every product the shop still sells, with the same quantities", () => {
+    const plan = planReorder(
+      [
+        { product_key: "yumurta-30", quantity: 2, display_name: "Yumurta" },
+        { product_key: "peynir", quantity: 1.5, display_name: "Peynir" },
+      ],
+      catalog,
+    );
+    expect(plan.lines).toEqual([
+      { product_key: "yumurta-30", quantity: 2 },
+      { product_key: "peynir", quantity: 1.5 },
+    ]);
+    expect(plan.skipped).toEqual([]);
+  });
+
+  it("skips products no longer sold and names them once", () => {
+    const plan = planReorder(
+      [
+        { product_key: "eski-urun", quantity: 1, display_name: "Eski Ürün" },
+        { product_key: "eski-urun", quantity: 1, display_name: "Eski Ürün" },
+        { product_key: "yumurta-30", quantity: 1, display_name: "Yumurta" },
+      ],
+      catalog,
+    );
+    expect(plan.lines).toEqual([{ product_key: "yumurta-30", quantity: 1 }]);
+    expect(plan.skipped).toEqual(["Eski Ürün"]);
+  });
+
+  it("merges repeated lines and snaps to today's step and minimum", () => {
+    const plan = planReorder(
+      [
+        { product_key: "peynir", quantity: 0.25, display_name: "Peynir" },
+        { product_key: "peynir", quantity: 0.5, display_name: "Peynir" },
+      ],
+      catalog,
+    );
+    expect(plan.lines).toEqual([{ product_key: "peynir", quantity: 1 }]);
+  });
+
+  it("raises a quantity below today's minimum and caps absurd ones", () => {
+    const plan = planReorder(
+      [
+        { product_key: "peynir", quantity: 0.1, display_name: "Peynir" },
+        { product_key: "yumurta-30", quantity: 5000, display_name: "Yumurta" },
+      ],
+      catalog,
+    );
+    expect(plan.lines).toEqual([
+      { product_key: "peynir", quantity: 0.5 },
+      { product_key: "yumurta-30", quantity: MAX_LINE_QUANTITY },
+    ]);
   });
 });
