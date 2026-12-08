@@ -42,6 +42,12 @@ export function formatHHmm(input: Date | string): string {
   return formatInTimeZone(asDate(input), TZ, "HH:mm");
 }
 
+/** `Ara` — the short Turkish month name, same abbreviation as formatDate's.
+ *  For calendar-tile style date badges (day number above, month below). */
+export function formatShortMonth(input: Date | string): string {
+  return formatInTimeZone(asDate(input), TZ, "MMM", { locale: tr });
+}
+
 /**
  * Compares two YYYY-MM-DD date strings (both interpreted as Istanbul
  * calendar days) and returns the day delta: 0 = same, 1 = b is one day

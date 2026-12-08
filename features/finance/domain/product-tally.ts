@@ -137,77 +137,89 @@ export function buildMonthlyProductTally(
   return months;
 }
 
-// ---- Chart grouping ---------------------------------------------------------
+// ---- Display -----------------------------------------------------------------
+
+/** A tally quantity the Turkish way: "177,5", "5.512", "0,33" (≤ 2 decimals). */
+export function formatTallyQuantity(quantity: number): string {
+  return quantity.toLocaleString("tr-TR", { maximumFractionDigits: 2 });
+}
+
+/** "359 paket (15 adet)" → 5.385 pieces when the unit names its piece count. */
+export function piecesFor(q: ProductTallyUnitQuantity): number | null {
+  const pieces = parsePiecesPerUnit(q.unit_label);
+  return pieces === null ? null : q.quantity * pieces;
+}
+
+// ---- Report list ---------------------------------------------------------------
 //
-// A bar chart's length only means something when every bar shares one unit —
-// "12 kg" and "20 adet" can't share an axis. Both chart-data builders below
-// group by unit_label first, so a chart never mixes units on one scale (the
-// table above stays the ungrouped, per-product view for when unit mixing
-// doesn't matter because nothing is being visually compared).
+// The report shows one ranked list per sold unit — a bar's length only means
+// something when every bar beside it shares one unit, and this report's
+// products span kg, adet, litre, kavanoz, paket… "12 kg" and "20 adet" never
+// share a scale. Gifts ride along on their product's row (a product's gift can
+// be in another unit than its sale, e.g. sold by the jar, gifted in grams), and
+// products that were only ever gifted get their own group at the end.
 
-export interface ProductTallyChartRow {
-  readonly product_key: string;
-  readonly display_name: string;
-  readonly quantity: number;
+export interface ProductTallyGroup {
+  /** The sold unit every row's bar is measured in; null = gifted-only rows. */
+  readonly unit_label: string | null;
+  /** Largest sold quantity in the group — the full-length bar (1 if none). */
+  readonly maxQuantity: number;
+  /** Sold groups: largest sale first. Gifted-only: by name. */
+  readonly rows: ReadonlyArray<ProductTallyRow>;
 }
 
-export interface ProductTallyChartGroup {
-  readonly unit_label: string;
-  /** Descending by quantity — the chart reads as a ranking. */
-  readonly rows: ReadonlyArray<ProductTallyChartRow>;
+export function groupTallyBySoldUnit(rows: ReadonlyArray<ProductTallyRow>): ProductTallyGroup[] {
+  const bySoldUnit = new Map<string, ProductTallyRow[]>();
+  const giftedOnly: ProductTallyRow[] = [];
+  for (const row of rows) {
+    if (row.sold) {
+      const list = bySoldUnit.get(row.sold.unit_label) ?? [];
+      list.push(row);
+      bySoldUnit.set(row.sold.unit_label, list);
+    } else if (row.gifted.length > 0) {
+      giftedOnly.push(row);
+    }
+  }
+
+  const soldGroups = [...bySoldUnit.entries()]
+    .map(([unit_label, list]) => ({
+      unit_label,
+      maxQuantity: Math.max(1, ...list.map((r) => r.sold?.quantity ?? 0)),
+      rows: [...list].sort(
+        (a, b) =>
+          (b.sold?.quantity ?? 0) - (a.sold?.quantity ?? 0) ||
+          a.display_name.localeCompare(b.display_name, "tr"),
+      ),
+    }))
+    .sort(
+      (a, b) =>
+        b.rows.length - a.rows.length || a.unit_label.localeCompare(b.unit_label, "tr"),
+    );
+
+  if (giftedOnly.length === 0) return soldGroups;
+  return [
+    ...soldGroups,
+    {
+      unit_label: null,
+      maxQuantity: 1,
+      rows: [...giftedOnly].sort((a, b) => a.display_name.localeCompare(b.display_name, "tr")),
+    },
+  ];
 }
 
-interface FlatQuantity {
-  readonly product_key: string;
-  readonly display_name: string;
-  readonly unit_label: string;
-  readonly quantity: number;
-}
-
-function groupByUnit(entries: ReadonlyArray<FlatQuantity>): ProductTallyChartGroup[] {
-  const byUnit = new Map<string, ProductTallyChartRow[]>();
-  for (const e of entries) {
-    const list = byUnit.get(e.unit_label) ?? [];
-    list.push({ product_key: e.product_key, display_name: e.display_name, quantity: e.quantity });
-    byUnit.set(e.unit_label, list);
+/** Everything given away in the period, summed per unit (units never mix):
+ *  "6,5 kg · 1 adet · 930 gr". Largest first within the unit's own scale is
+ *  meaningless across units, so ordered by unit name. */
+export function sumGiftedByUnit(
+  rows: ReadonlyArray<ProductTallyRow>,
+): ProductTallyUnitQuantity[] {
+  const byUnit = new Map<string, number>();
+  for (const row of rows) {
+    for (const g of row.gifted) {
+      byUnit.set(g.unit_label, (byUnit.get(g.unit_label) ?? 0) + g.quantity);
+    }
   }
   return [...byUnit.entries()]
-    .map(([unit_label, rows]) => ({
-      unit_label,
-      rows: [...rows].sort((a, b) => b.quantity - a.quantity),
-    }))
-    .sort((a, b) => b.rows.length - a.rows.length || a.unit_label.localeCompare(b.unit_label, "tr"));
-}
-
-/** One bar-chart group per sold unit_label, ranked by quantity within it. */
-export function groupSoldByUnit(rows: ReadonlyArray<ProductTallyRow>): ProductTallyChartGroup[] {
-  const entries: FlatQuantity[] = [];
-  for (const r of rows) {
-    if (r.sold) {
-      entries.push({
-        product_key: r.product_key,
-        display_name: r.display_name,
-        unit_label: r.sold.unit_label,
-        quantity: r.sold.quantity,
-      });
-    }
-  }
-  return groupByUnit(entries);
-}
-
-/** Same as groupSoldByUnit, for gift quantities — a product with gifts in
- *  two different units contributes one entry to each of two groups. */
-export function groupGiftedByUnit(rows: ReadonlyArray<ProductTallyRow>): ProductTallyChartGroup[] {
-  const entries: FlatQuantity[] = [];
-  for (const r of rows) {
-    for (const g of r.gifted) {
-      entries.push({
-        product_key: r.product_key,
-        display_name: r.display_name,
-        unit_label: g.unit_label,
-        quantity: g.quantity,
-      });
-    }
-  }
-  return groupByUnit(entries);
+    .map(([unit_label, quantity]) => ({ unit_label, quantity }))
+    .sort((a, b) => a.unit_label.localeCompare(b.unit_label, "tr"));
 }

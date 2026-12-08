@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildRecurringExpenseOverview,
+  dueLabel,
   urgencyFor,
   type PendingRecurringExpenseInput,
   type PlannedTemplateInput,
@@ -43,6 +44,15 @@ describe("urgencyFor", () => {
     expect(urgencyFor(0)).toBe("today");
     expect(urgencyFor(7)).toBe("soon");
     expect(urgencyFor(8)).toBe("later");
+  });
+});
+
+describe("dueLabel", () => {
+  it("says how far the due day is, in plain Turkish", () => {
+    expect(dueLabel(-3)).toBe("3 gün gecikti");
+    expect(dueLabel(0)).toBe("Bugün");
+    expect(dueLabel(1)).toBe("Yarın");
+    expect(dueLabel(5)).toBe("5 gün kaldı");
   });
 });
 

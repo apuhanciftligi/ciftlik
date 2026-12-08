@@ -1,10 +1,14 @@
 /**
- * One scope of the Panel's prep manifest ("Bugünkü Rota" / "Bekleyen Kargo")
- * as its own card: the individual orders behind the number — order no,
- * customer, amount, and what's in each one — not just a total. Takes the wide
- * column of the Panel; DashboardPrepPanel's combined product list is the
- * narrow sidebar beside it.
+ * One scope of the Panel's prep manifest ("Bugünkü rota" / "Bekleyen kargo")
+ * as its own card: the individual orders behind the number — customer, order
+ * no, amount, what's in each one and what is still to be collected — not just
+ * a total. Each row opens its order. Takes the wide column of the Panel;
+ * DashboardPrepPanel's combined product list is the narrow sidebar beside it.
  */
+import { ChevronRight } from "lucide-react";
+import Link from "next/link";
+
+import { SectionCard, SectionCardLink, SectionEmpty } from "@/components/admin/section-card";
 import { formatTRY } from "@/shared/utils/money";
 
 import type { ComponentType } from "react";
@@ -27,69 +31,88 @@ function itemLine(items: readonly DashboardManifestItem[]): string {
 
 export function DashboardOrderListPanel({
   title,
-  icon: Icon,
+  icon,
   orders,
   totals,
   emptyLabel,
+  href,
 }: {
   title: string;
   icon: ComponentType<{ className?: string }>;
   orders: readonly DashboardManifestOrder[];
   totals: DashboardManifestTotals;
   emptyLabel: string;
+  /** The screen where this list is worked (the route, the cargo queue). */
+  href: string;
 }) {
   return (
-    <div className="rounded-lg border bg-card">
-      <div className="flex items-center gap-1.5 border-b px-3 py-2 text-sm font-medium">
-        <Icon className="h-4 w-4 text-muted-foreground" />
-        {title}
-      </div>
-
+    <SectionCard
+      title={title}
+      icon={icon}
+      description={
+        totals.orderCount > 0 ? (
+          <span className="tabular-nums">
+            {totals.orderCount} sipariş · {formatTRY(totals.totalValueMinor)}
+          </span>
+        ) : undefined
+      }
+      action={<SectionCardLink href={href}>Aç</SectionCardLink>}
+    >
       {orders.length === 0 ? (
-        <p className="px-3 py-3 text-sm text-muted-foreground">{emptyLabel}</p>
+        <SectionEmpty>{emptyLabel}</SectionEmpty>
       ) : (
-        <ul className="max-h-96 divide-y divide-border/60 overflow-y-auto px-3 text-sm">
-          {orders.map((order) => {
-            const unpaid = order.amount_paid_minor < order.total_minor;
-            const items = itemLine(order.items);
-            return (
-              <li key={order.order_id} className="flex flex-col gap-0.5 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0 truncate">
-                    <span className="font-mono text-xs text-muted-foreground">
-                      {order.order_number}
-                    </span>{" "}
-                    {order.customer_name}
-                  </span>
-                  <span className="shrink-0 text-right">
-                    <span className="font-medium tabular-nums">
-                      {formatTRY(order.total_minor)}
-                    </span>
-                    {unpaid ? (
-                      <span className="ml-1.5 text-xs text-destructive">
-                        tahsil edilecek
-                      </span>
-                    ) : null}
-                  </span>
-                </div>
-                {items ? (
-                  <p className="text-xs text-muted-foreground">{items}</p>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
+        <>
+          <ul className="-my-1 divide-y lg:max-h-[28rem] lg:overflow-y-auto">
+            {orders.map((order) => {
+              const toCollect = Math.max(0, order.total_minor - order.amount_paid_minor);
+              const items = itemLine(order.items);
+              return (
+                <li key={order.order_id}>
+                  <Link
+                    href={`/orders/${order.order_id}`}
+                    className="admin-menu-row -mx-2 flex items-center gap-3 rounded-xl px-2 py-2.5 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-baseline justify-between gap-3">
+                        <span className="min-w-0 truncate text-sm font-semibold">
+                          {order.customer_name}
+                        </span>
+                        <span className="shrink-0 text-sm font-semibold whitespace-nowrap tabular-nums">
+                          {formatTRY(order.total_minor)}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex items-baseline justify-between gap-3 text-xs text-muted-foreground">
+                        <span className="min-w-0 truncate font-mono">{order.order_number}</span>
+                        {toCollect > 0 ? (
+                          <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 font-medium whitespace-nowrap text-amber-800 tabular-nums dark:text-amber-300">
+                            {formatTRY(toCollect)} tahsil edilecek
+                          </span>
+                        ) : (
+                          <span className="shrink-0 text-emerald-700 dark:text-emerald-400">Ödendi</span>
+                        )}
+                      </div>
+                      {items ? (
+                        <p className="mt-1 text-xs text-muted-foreground [overflow-wrap:anywhere]">
+                          {items}
+                        </p>
+                      ) : null}
+                    </div>
+                    <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          {totals.toCollectMinor > 0 ? (
+            <p className="mt-3 flex items-baseline justify-between gap-3 rounded-xl bg-amber-500/10 px-3 py-2 text-sm">
+              <span className="text-muted-foreground">Toplam tahsil edilecek</span>
+              <span className="font-semibold whitespace-nowrap text-amber-800 tabular-nums dark:text-amber-300">
+                {formatTRY(totals.toCollectMinor)}
+              </span>
+            </p>
+          ) : null}
+        </>
       )}
-
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-2 text-xs text-muted-foreground">
-        <span>{totals.orderCount} sipariş</span>
-        {totals.totalValueMinor > 0 ? (
-          <span>· {formatTRY(totals.totalValueMinor)} hasılat</span>
-        ) : null}
-        {totals.toCollectMinor > 0 ? (
-          <span>· {formatTRY(totals.toCollectMinor)} tahsil edilecek</span>
-        ) : null}
-      </div>
-    </div>
+    </SectionCard>
   );
 }
